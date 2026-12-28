@@ -43,6 +43,9 @@ jobs:
       - name: Stop if the site has no company data
         if: github.event_name != 'schedule' || steps.build.outcome == 'success'
         run: test -s site/data/index.js
+      - name: Print a quality report
+        if: github.event_name != 'schedule' || steps.build.outcome == 'success'
+        run: node scripts/check.mjs
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name != 'schedule' || steps.build.outcome == 'success'
         with: { path: site }
