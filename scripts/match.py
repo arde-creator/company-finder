@@ -15,6 +15,9 @@ def grouped(q,cap):
     for r in c.execute(q).fetchall():d.setdefault(r[0],[]).append(list(r[1:]))
     return [{'id':i,'a':a[:cap]} for i,a in d.items()]
 CSV="read_csv('%s',header=true,all_varchar=true,quote='\"',escape='\"',ignore_errors=true,strict_mode=false,max_line_size=4000000)"
+# state registries and licenses
+import registries
+registries.run(c,T,CSV,out,grouped)
 # SBA 7(a) and 504 loans
 parts=[]
 for f in sorted(glob.glob(T+'/sba_*')):

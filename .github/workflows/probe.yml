@@ -10,4 +10,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - run: python3 probe/p.py
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: pip install -q duckdb
+      - run: time node --max-old-space-size=9000 scripts/build.mjs
+      - run: node --max-old-space-size=9000 trial.mjs; du -sh site/data; ls -laS site/data/d | sed -n 2,3p
