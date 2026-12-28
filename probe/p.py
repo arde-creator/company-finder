@@ -1,0 +1,4 @@
+import urllib.request as u
+for x in ["https://apps.dos.ny.gov/publicInquiry/","https://www.sos.state.co.us/biz/BusinessEntityDetail.do?masterFileId=20011162415","https://data.ct.gov/d/n7gp-d28j","https://data.oregon.gov/d/tckn-sxa6","https://file.dos.pa.gov/search/business","https://comptroller.texas.gov/taxes/franchise/account-status/search/17525807388","https://opendata.dc.gov/","https://data.wa.gov/d/m8qx-ubtq","https://data.oregon.gov/d/g77e-6bhs","https://data.illinois.gov/d/pzzh-kp68","https://data.ct.gov/d/ngch-56tr","https://data.colorado.gov/d/7s5z-vewr","https://data.delaware.gov/d/5zy2-grhr","https://data.ny.gov/d/i4jv-zkey","https://data.texas.gov/d/7358-krk7"]:
+    try:r=u.urlopen(u.Request(x,headers={'User-Agent':'Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/140 Safari/537.36'}),timeout=40);print('T',r.status,x,r.url[:120])
+    except Exception as e:print('T ERR',x,e)
