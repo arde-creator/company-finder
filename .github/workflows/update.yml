@@ -1,0 +1,59 @@
+name: Update company data and publish
+on:
+  schedule:
+    - cron: '23 9 * * *'   # every day, 9:23 UTC
+  push:
+    branches: [main]
+    paths-ignore: ['last-update.json']
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: site
+  cancel-in-progress: false
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - id: check
+        name: Look for new government files
+        run: node scripts/build.mjs check
+      - name: Reuse the last build when nothing changed
+        id: old
+        if: steps.check.outputs.changed == 'false' && github.event_name != 'schedule'
+        uses: actions/cache/restore@v6
+        with: { path: site/data, key: "data-${{ hashFiles('last-update.json', 'scripts/**') }}" }
+      - name: Rebuild the company data
+        id: build
+        if: steps.check.outputs.changed == 'true' || (github.event_name != 'schedule' && steps.old.outputs.cache-hit != 'true')
+        run: node --max-old-space-size=7000 scripts/build.mjs
+      - name: Keep the build for next time
+        if: steps.build.outcome == 'success'
+        uses: actions/cache/save@v6
+        with: { path: site/data, key: "data-${{ hashFiles('last-update.json', 'scripts/**') }}" }
+      - name: Stop if the site has no company data
+        if: github.event_name != 'schedule' || steps.build.outcome == 'success'
+        run: test -s site/data/index.js
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name != 'schedule' || steps.build.outcome == 'success'
+        with: { path: site }
+      - id: deploy
+        if: github.event_name != 'schedule' || steps.build.outcome == 'success'
+        uses: actions/deploy-pages@v5
+      # last, so that a failed publish is tried again on the next run
+      - name: Record what was built
+        if: steps.build.outcome == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add last-update.json
+          git diff --cached --quiet || (git commit -m "Update company data" && git pull --rebase -X theirs && git push)
