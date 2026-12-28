@@ -1,16 +1,23 @@
 // Company records from employers' newest Form 5500 filings, rebuilt by scripts/build.mjs and read in the browser one state at a time. No account, no AI.
-import {NAICS,RPE,RATIO,COUNT,DEALS,META} from './data/index.js';
+import {NAICS,RPE,RATIO,COUNT,DEALS,DET,META} from './data/index.js';
 export {NAICS,COUNT,DEALS,META};
-export const DOL_U='https://www.efast.dol.gov/5500Search/',LOAN_U='https://data.sba.gov/dataset/7a-504-foia',SBA_U='https://data.sba.gov/dataset/ppp-foia',CEN_U='https://data.census.gov/table/ECNBASIC2022.EC2200BASIC?codeset=naics~N0300.00';
+export const DOL_U='https://www.efast.dol.gov/5500Search/',LOAN_U='https://data.sba.gov/dataset/7a-504-foia',MAP_U='https://overturemaps.org/',SBA_U='https://data.sba.gov/dataset/ppp-foia',CEN_U='https://data.census.gov/table/ECNBASIC2022.EC2200BASIC?codeset=naics~N0300.00';
 export const STATES={AL:'Alabama',AK:'Alaska',AS:'American Samoa',AZ:'Arizona',AR:'Arkansas',CA:'California',CO:'Colorado',CT:'Connecticut',DE:'Delaware',DC:'District of Columbia',FL:'Florida',GA:'Georgia',GU:'Guam',HI:'Hawaii',ID:'Idaho',IL:'Illinois',IN:'Indiana',IA:'Iowa',KS:'Kansas',KY:'Kentucky',LA:'Louisiana',ME:'Maine',MD:'Maryland',MA:'Massachusetts',MI:'Michigan',MN:'Minnesota',MS:'Mississippi',MO:'Missouri',MT:'Montana',NE:'Nebraska',NV:'Nevada',NH:'New Hampshire',NJ:'New Jersey',NM:'New Mexico',NY:'New York',NC:'North Carolina',ND:'North Dakota',MP:'Northern Mariana Islands',OH:'Ohio',OK:'Oklahoma',OR:'Oregon',PA:'Pennsylvania',PR:'Puerto Rico',RI:'Rhode Island',SC:'South Carolina',SD:'South Dakota',TN:'Tennessee',TX:'Texas',UT:'Utah',VT:'Vermont',VI:'Virgin Islands',VA:'Virginia',WA:'Washington',WV:'West Virginia',WI:'Wisconsin',WY:'Wyoming'};
-const LOAN={a:[5e6,10e6],b:[2e6,5e6],c:[1e6,2e6],d:[35e4,1e6],e:[15e4,35e4]};
-export const LOANT={a:'$5M to $10M',b:'$2M to $5M',c:'$1M to $2M',d:'$350K to $1M',e:'$150K to $350K'};
-const cache={};
-export const load=st=>cache[st]??=(async()=>{if(!COUNT[st])return[];const b=(await import(`./data/${st}.js`)).default,s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);const t=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();return t.split('\n').map(l=>{const [n,name,city,zip,p,since,yr,ph,sold,p0,y0,fl,r,j]=l.split('|');return{n,name,city,zip,jobs:+p,since:+since||0,yr:+yr,ph,sold,p0:+p0||0,y0:+y0||0,esop:fl.includes('E'),out:fl.includes('X'),r,j20:+j||0,st}})})().catch(e=>{delete cache[st];throw e});
+const cache={},unpack=async b=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()};
+const row=(l,st)=>{const [n,name,city,zip,p,since,yr,ph,sold,p0,y0,fl,r,j,web]=l.split('|');return{n,name,city,zip,jobs:+p,since:+since||0,yr:+yr,ph,sold,p0:+p0||0,y0:+y0||0,esop:fl.includes('E'),out:fl.includes('X'),r:+r||0,j20:+j||0,web:/^[a-z0-9.-]+$/.test(web||'')?web:'',st}};
+// each company's ID, the same one the build uses
+export const key=s=>s.toLowerCase().replace(/&/g,'and').replace(/\b(incorporated|inc|llc|llp|ltd|co|corp|corporation|company|the|pc|pllc)\b/g,'').replace(/[^a-z0-9]+/g,'');
+const hash=s=>{let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);return 4294967296*(2097151&b)+(a>>>0)};
+export const cid=c=>c.st+'-'+hash(key(c.name)+'|'+c.city.toLowerCase()).toString(36);
+export const more=id=>'company.html?id='+id;
+// everything matched to one company: one small file holds a few hundred of them
+export const detail=async id=>{const m=/^([A-Z]{2})-([0-9a-z]{1,12})$/.exec(id||'');if(!m||!DET[m[1]])return null;const l=(await unpack((await import(`./data/d/${m[1]}${parseInt(m[2],36)%DET[m[1]]}.js`)).default)).split('\n').find(x=>x.startsWith(id+'\t'));if(!l)return null;const d=JSON.parse(l.slice(id.length+1));d.c=row(d.r,m[1]);return d};
+export const byId=async id=>(await detail(id))?.c;
+export const load=st=>cache[st]??=(async()=>{if(!COUNT[st])return[];return(await unpack((await import(`./data/${st}.js`)).default)).split('\n').map(l=>row(l,st))})().catch(e=>{delete cache[st];throw e});
 // Revenue is people times the industry's Census revenue per employee, widened both ways. A plan can cover a small part of the team
 // (crews in union plans, for one), so when 2020 payroll points well above the whole range, that older clue is used instead.
-const old=c=>{const k=c.r&&RATIO[c.n.slice(0,3)];return k?LOAN[c.r].map(x=>x*4.8*k):null};
-export const size=c=>{const k=RPE[c.n]*1e3,a=k?[c.jobs*k*.6,c.jobs*k*1.6]:null,b=a&&old(c);return b&&b[0]>a[1]?{e:b,by:'loan',top:c.r=='a'}:{e:a,by:'plan'}};
+const old=c=>{const k=c.r&&RATIO[c.n.slice(0,3)];return k?[.75,1.4].map(x=>x*c.r*1e3*4.8*k):null};
+export const size=c=>{const k=RPE[c.n]*1e3,a=k?[c.jobs*k*.6,c.jobs*k*1.6]:null,b=a&&old(c);return b&&b[0]>a[1]?{e:b,by:'loan'}:{e:a,by:'plan'}};
 export const est=c=>size(c).e;
 export const m1=x=>x>=1e7?'$'+Math.round(x/1e6)+'M':'$'+(x/1e6).toFixed(1).replace('.0','')+'M';
 export const span=c=>{const s=size(c);return s.e?(s.top?`${m1(s.e[0])} or more`:`${m1(s.e[0])} to ${m1(s.e[1])}`):''};
@@ -34,11 +41,11 @@ export const blank=(name,place)=>({company:name,location:place,match:'one',large
 const ppl=n=>n.toLocaleString('en-US');
 export const grew=c=>c.p0&&c.p0!=c.jobs?`${c.jobs>c.p0?'up':'down'} from ${ppl(c.p0)} in ${c.y0}`:c.p0?`same as ${c.y0}`:'';
 export const fromRecord=c=>{const d=blank(c.name,`${c.city}, ${STATES[c.st]||c.st}`),z=size(c),t=NAICS[c.n],g=grew(c),q=DEALS[c.n];
-d.phone=c.ph?tel(c.ph):'';d.live={name:c.name,st:c.st};
+d.phone=c.ph?tel(c.ph):'';d.live={name:c.name,st:c.st};d.cid=cid(c);d.web=c.web;
 d.pitch=`${c.name} lists its business as ${t[0].toLowerCase()+t.slice(1)}. Its ${c.yr} benefit plan filing covers ${ppl(c.jobs)} people${g?`, ${g}`:''}.${z.e?` That points to an estimated ${span(c)} of yearly revenue${z.by=='loan'?', going by a 2020 payroll loan, because the plan seems to cover only part of the team':''}.`:''}`;
 if(z.e){d.metrics.revenue={status:'estimate',value:span(c),num:null,note:z.by=='loan'?'Worked out from 2020 payroll and the industry average':`Worked out from ${ppl(c.jobs)} people and the industry average`,source:CEN_U};d.range=z.e}
 d.metrics.employees={status:'reported',value:ppl(c.jobs)+' or more',num:z.by=='loan'?null:c.jobs,note:`Covered by its benefit plan, ${c.yr} filing${g?', '+g:''}`,source:DOL_U};
-if(c.r)d.metrics.payroll={status:'reported',value:LOANT[c.r],num:null,note:`Loan size range, 2020${c.j20?`, with ${ppl(c.j20)} jobs`:''}`,source:SBA_U};
+if(c.r)d.metrics.payroll={status:'reported',value:c.r>=1e3?'$'+(c.r/1e3).toFixed(2)+'M':'$'+c.r+'K',num:c.r*1e3,note:`First payroll loan, 2020 or 2021${c.j20?`, with ${ppl(c.j20)} jobs`:''}`,source:SBA_U};
 d.checks.does={status:'found',finding:`Lists itself as ${t[0].toLowerCase()+t.slice(1)}.`,source:DOL_U};
 d.checks.open={status:'unclear',finding:c.out?`Its plan had nobody left at the end of ${c.yr}. That can follow a sale, a closure or a switch of plans.`:`It filed benefit plan paperwork for ${c.yr}.${d.phone?` Phone on the filing: ${d.phone}.`:''} Call to confirm it's open.`,source:DOL_U};
 if(c.since)d.checks.age={status:'unclear',finding:`Its oldest benefit plan dates from ${c.since}, so it has probably been in business at least that long.`,source:DOL_U};
@@ -47,8 +54,8 @@ if(q&&q[0]>=5)d.market={text:`Since ${+META.loans.slice(0,4)-3}, the SBA has bac
 d.risks=[c.out&&`Its benefit plan emptied out by the end of ${c.yr}. Find out why before anything else.`,c.sold&&'It may have changed hands recently.',c.p0&&c.jobs<c.p0*.85&&`Its plan covers fewer people than in ${c.y0}.`,'Headcount comes from benefit plans, so staff outside the plan are not counted.'].filter(Boolean);if(c.p0&&c.jobs>c.p0*1.15)d.reasons=[`Its plan covers ${Math.round((c.jobs/c.p0-1)*100)}% more people than in ${c.y0}.`];
 d.questions=['Does the owner have a plan for what comes next?','What share of sales repeats every year?','Who are the five largest customers, and what share of sales is each?'];return d};
 // Federal contracts, asked of USAspending.gov by the visitor's own browser the moment a profile opens
-const API='https://api.usaspending.gov/api/v2/',key=s=>s.toLowerCase().replace(/&/g,'and').replace(/\b(incorporated|inc|llc|llp|ltd|co|corp|corporation|company|the|pc|pllc)\b/g,'').replace(/[^a-z0-9]+/g,'');
-const api=async(u,b)=>{const r=await fetch(API+u,{signal:AbortSignal.timeout(25000),...(b&&{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)})});if(!r.ok)throw r.status;return r.json()};
+const API='https://api.usaspending.gov/api/v2/';
+export const api=async(u,b)=>{const r=await fetch(API+u,{signal:AbortSignal.timeout(25000),...(b&&{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)})});if(!r.ok)throw r.status;return r.json()};
 export const federal=async(name,st)=>{const now=new Date(),y=now.getFullYear()-5,filters={recipient_search_text:[name.replace(/,? (inc|llc|ltd|corp|co)\.?$/i,'')],recipient_locations:[{country:'USA',state:st}],award_type_codes:['A','B','C','D'],time_period:[{start_date:`${y}-01-01`,end_date:now.toISOString().slice(0,10)}]};
 const hit=((await api('search/spending_by_category/recipient/',{filters,limit:25,page:1})).results||[]).filter(r=>key(r.name)==key(name)&&r.amount>0);if(!hit.length)return{none:true,since:y};
 const total=hit.reduce((a,r)=>a+r.amount,0),id=hit.find(r=>r.recipient_id)?.recipient_id,[p,w]=await Promise.all([id?api(`recipient/${encodeURIComponent(id)}/?year=all`).catch(()=>null):null,api('search/spending_by_award/',{filters,fields:['Award ID','Recipient Name','Award Amount','Start Date','Awarding Agency'],sort:'Start Date',order:'desc',limit:10,page:1}).catch(()=>null)]);
@@ -58,7 +65,7 @@ return{total,since:y,url:id?`https://www.usaspending.gov/recipient/${id}/latest`
 export const dig=d=>{const G=s=>'https://www.google.com/search?q='+encodeURIComponent(s),n=`"${d.company.replace(/,? (inc|llc|ltd|corp|co)\.?$/i,'').replace(/"/g,'')}"`,p=d.location,NA=['State registries','https://www.nass.org/business-services/corporate-registration'];return{
 owner:[['Search for a buyer',G(`${n} ${p} acquired OR acquisition OR "portfolio company" OR "a division of"`)],NA],open:[['Look on the map','https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(d.company+' '+p)],['Job ads',G(`${n} ${p} hiring`)]],plans:[['Search news',G(`${n} ${p} owner retiring OR succession OR "second generation" OR "third generation"`)]],
 revenue:[['Search for revenue',G(`${n} ${p} revenue OR sales million`)],['SEC filings','https://www.sec.gov/edgar/search/#/q='+encodeURIComponent(n)]],people:[['LinkedIn page',G(`site:linkedin.com/company ${n}`)]],repeat:[['Search contracts',G(`${n} ${p} "service agreement" OR "maintenance contract" OR inspection`)]],
-does:[['Company website',G(`${n} ${p}`)]],customers:[['Search projects',G(`${n} ${p} customers OR projects OR "case study"`)],['Federal contracts','https://www.usaspending.gov/search']],age:[['Search history',G(`${n} ${p} founded OR established OR "since 19"`)],NA],
+does:[d.web?[d.web,'https://'+d.web]:['Find its website',G(`${n} ${p}`)]],customers:[['Search projects',G(`${n} ${p} customers OR projects OR "case study"`)],['Federal contracts','https://www.usaspending.gov/search']],age:[['Search history',G(`${n} ${p} founded OR established OR "since 19"`)],NA],
 license:[['Search licenses',G(`${n} ${p.split(', ').pop()} contractor OR business license lookup`)]],legal:[['Court cases','https://www.courtlistener.com/?q='+encodeURIComponent(n)],['OSHA inspections','https://www.osha.gov/ords/imis/establishment.html']],reviews:[['Reviews',G(`${n} ${p} reviews`)],['BBB',`https://www.bbb.org/search?find_text=${encodeURIComponent(d.company)}&find_loc=${encodeURIComponent(p)}`]]}};
 export const merge=(o,n)=>{for(const k in o.metrics)if(o.metrics[k].status=='you'||n.metrics[k].status=='missing')n.metrics[k]=o.metrics[k];for(const k in o.checks){const a=o.checks[k],b=n.checks[k];if(a.by=='you'||b.status=='missing')n.checks[k]=a}
 if(o.checks.owner.by=='you')n.larger_owner=o.larger_owner;if(o.checks.open.by=='you')n.operating=o.operating;if(n.metrics.revenue==o.metrics.revenue&&o.range)n.range=o.range;n.titles={...o.titles,...n.titles};return n};
