@@ -13,4 +13,5 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: pip install -q duckdb
-      - run: python3 dbg.py
+      - run: time node --max-old-space-size=9000 scripts/build.mjs
+      - run: node trial.mjs; du -sh site/data site/data/d; ls site/data/d | wc -l; ls -laS site/data/d | sed -n 2,4p; ls -laS site/data | sed -n 2,5p
