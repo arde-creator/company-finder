@@ -6,4 +6,5 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: pip install -q orjson
-      - run: python3 probe/q.py
+      - run: time python3 scripts/public.py /tmp/pub
+      - run: python3 probe/r.py

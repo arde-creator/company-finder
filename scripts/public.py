@@ -26,9 +26,10 @@ def series(F,tags,cur,big=()):
     for t in tags:
         L={}
         for x in ((F.get(t) or {}).get('units') or {}).get(cur,[]):
-            if x.get('start'):
-                k=(x['start'],x['end'])
-                if k not in L or x['filed']>=L[k][0]:L[k]=(x['filed'],x['val'])
+            # proxy statements and quarterly reports sometimes mislabel full-year figures, so a year comes from an annual report
+            if x.get('start') and x['form'][:4] in('10-K','10-Q','20-F','40-F','6-K','6-K/','S-1','S-1/','10-1','F-1','F-1/','8-K'):
+                k=(x['start'],x['end']);r=(x['form'][:4] in('10-K','20-F','40-F') and (D(x['end'])-D(x['start'])).days>330,x['filed'])
+                if k not in L or r>=L[k][0]:L[k]=(r,x['val'])
         for k,v in L.items():
             # a total can't be smaller than one of its parts, so the larger revenue tag wins
             if big and t in big and k in S:S[k]=max(S[k],v[1])
@@ -79,7 +80,7 @@ def facts(a):
     try:return cik,work(J.get('facts') or {},fin,foreign,price)
     except Exception as e:return cik,{'err':repr(e)[:200]}
 def work(X,fin,foreign,price):
-    G=X.get('us-gaap') or {};I=X.get('ifrs-full') or {};DEI=X.get('dei') or {};o={};ifrs=len(I)>len(G);F=I if ifrs else G
+    G=X.get('us-gaap') or {};I=X.get('ifrs-full') or {};DEI=X.get('dei') or {};o={};last=lambda F,T:max((x['end'] for t in T for L in ((F.get(t) or {}).get('units') or {}).values() for x in L),default='');ifrs=last(I,['Revenue','ProfitLoss','Assets'])>last(G,REV+['NetIncomeLoss','ProfitLoss','Assets']);F=I if ifrs else G
     rt=['Revenue','RevenueFromContractsWithCustomers'] if ifrs else REV;units={}
     for t in rt+(['ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','Assets']):
         for u,L in ((F.get(t) or {}).get('units') or {}).items():
@@ -90,7 +91,12 @@ def work(X,fin,foreign,price):
     def lead(tags):
         w={t:max((x['end'] for x in ((F.get(t) or {}).get('units') or {}).get(cur,[]) if x.get('start')),default='') for t in tags};m=max(w.values(),default='')
         return [t for t in tags if w[t] and w[t]==m]+[t for t in tags if w[t] and w[t]!=m]
-    s_rev=series(F,lead(rt),cur,() if ifrs else REV[:2]);s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
+    s_rev=series(F,lead(rt),cur,() if ifrs else REV[:2])
+    if fin and not ifrs:
+        a=series(F,['InterestAndDividendIncomeOperating'],cur);b=series(F,['NoninterestIncome'],cur)
+        for k,v in a.items():
+            if k in b and s_rev.get(k,0)<.6*(v+b[k]):s_rev[k]=v+b[k]
+    s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
     s_cf=series(F,['CashFlowsFromUsedInOperatingActivities'] if ifrs else ['NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'],cur)
     s_op=series(F,lead(['ProfitLossFromOperatingActivities'] if ifrs else ['OperatingIncomeLoss']),cur);src='op'
     if not s_op and not ifrs:
@@ -141,6 +147,8 @@ def work(X,fin,foreign,price):
             parts=(nc or 0)+(c if c is not None else (cu or 0)+st);return max(a+st if a is not None else 0,parts)
         debt=owed(6)
         if debt is None:debt=owed(380)
+    fl=inst(DEI,['EntityPublicFloat'],'USD')
+    if fl and fl[0]>0 and not old(fl[1]):o['flt'],o['fld']=R(fl[0]),fl[1]
     o['bal']=B;o['cash']=R(cash);o['debt']=R(debt)
     if foreign or cur!='USD' or not price:return o
     # market value: newest share count times the newest published closing price
@@ -156,7 +164,7 @@ def work(X,fin,foreign,price):
     sh,sd=L[0];pr,pd,hop=price
     if hop and hop>=sd:o['split']=1;return o
     mc=sh*pr;fl=inst(DEI,['EntityPublicFloat'],'USD')
-    if fl and fl[0]>0 and not old(fl[1]) and not .3<=mc/fl[0]<=15:o['odd']=1;return o
+    if fl and fl[0]>0 and not (.3<=mc/fl[0]<=15 if not old(fl[1]) else (TODAY-D(fl[1])).days>1100 or .05<=mc/fl[0]<=40):o['odd']=1;return o
     o.update(mc=R(mc),pr=pr,pd=pd,sh=sh,sd=sd)
     if fin or cash is None:return o
     if debt is None:
