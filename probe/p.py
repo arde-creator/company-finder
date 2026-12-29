@@ -1,5 +1,7 @@
 import urllib.request as u,json,zipfile,io,time,re
-UA={'User-Agent':'BuyWorthy company finder (github.com/arde-creator/company-finder)'}
+UA={'User-Agent':'BuyWorthy company finder rickylazarde@gmail.com'}
+try:u.urlopen(u.Request('https://www.sec.gov/files/company_tickers_exchange.json',headers={'User-Agent':'BuyWorthy'}))
+except Exception as e:print('T body',' '.join(re.sub('<[^>]+>',' ',e.read().decode('utf8','replace')).split())[:900])
 def o(x):return u.urlopen(u.Request(x,headers=UA),timeout=300)
 def T(*a):print('T',*a)
 try:
