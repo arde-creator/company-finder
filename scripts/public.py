@@ -1,0 +1,228 @@
+"""Every company listed on a U.S. market, from the SEC's free bulk files. Usage: public.py OUT_DIR
+Revenue, earnings, debt and cash come from the companies' own filings. Share prices come from the SEC's
+fails-to-deliver files, so they run a few weeks behind. Nothing is guessed: a figure that can't be checked is left out."""
+import sys,os,re,io,json,time,zipfile,zlib,base64,datetime as dt,statistics as ST,urllib.request,multiprocessing as MP
+try:from orjson import loads
+except ImportError:from json import loads
+OUT=sys.argv[1];ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)));TMP=os.environ.get('PUB_TMP',OUT+'.src');os.makedirs(TMP,exist_ok=True);os.makedirs(OUT,exist_ok=True)
+SEC=os.environ.get('SEC','https://www.sec.gov');TODAY=dt.date.fromisoformat(os.environ.get('NOW','')[:10] or dt.date.today().isoformat())
+# the SEC asks automated tools to say who they are, so this uses the contact address shown on the site
+UA={'User-Agent':'BuyWorthy company finder '+re.search(r'mailto:([^"?]+)',open(ROOT+'/site/index.html').read()).group(1)}
+def get(u,f=None):
+    for i in range(5):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=300) as r:
+                if not f:return r.read()
+                with open(f,'wb') as o:
+                    while b:=r.read(1<<22):o.write(b)
+                return f
+        except Exception as e:err=e;time.sleep(float(os.environ.get('WAIT_S',15))*(i+1))
+    raise SystemExit(f'SEC file failed: {u} {err}')
+D=lambda s:dt.date.fromisoformat(s)
+R=lambda x:None if x is None else float('%.4g'%x)
+def series(F,tags,cur):
+    """{(start,end):value}, the first tag in the list winning each period"""
+    S={}
+    for t in tags:
+        L={}
+        for x in ((F.get(t) or {}).get('units') or {}).get(cur,[]):
+            if x.get('start'):
+                k=(x['start'],x['end'])
+                if k not in L or x['filed']>=L[k][0]:L[k]=(x['filed'],x['val'])
+        for k,v in L.items():S.setdefault(k,v[1])
+    return S
+def near(S,s,e,tol=9):
+    b=None
+    for (a,z),v in S.items():
+        q=abs((D(a)-s).days)+abs((D(z)-e).days)
+        if abs((D(a)-s).days)<=tol and abs((D(z)-e).days)<=tol and (b is None or q<b[0]):b=(q,v)
+    return b and b[1]
+def years(S):
+    Y={}
+    for (a,z),v in S.items():
+        if 340<=(D(z)-D(a)).days<=385:Y[z]=(a,v)
+    return Y
+def ttm(S):
+    """last twelve months: last full year, plus this year so far, less the same months a year ago"""
+    Y=years(S)
+    if not Y:return None
+    e=max(Y);s,v=Y[e];E=max((z for a,z in S if abs((D(a)-D(e)).days-1)<=9),default=None)
+    fy=(v,e,s)
+    if E and E>e:
+        a=next(a for a,z in S if z==E and abs((D(a)-D(e)).days-1)<=9);p=near(S,D(a)-dt.timedelta(365),D(E)-dt.timedelta(365))
+        if p is not None:return {'v':v+S[(a,E)]-p,'e':E,'fy':fy}
+    return {'v':v,'e':e,'fy':fy}
+def inst(F,tags,cur,at=None,back=6):
+    """latest balance for the first tag that has one near the wanted date"""
+    for t in tags:
+        L=[x for x in ((F.get(t) or {}).get('units') or {}).get(cur,[]) if not x.get('start')]
+        if at:L=[x for x in L if -6<=(D(at)-D(x['end'])).days<=back]
+        if L:
+            x=max(L,key=lambda x:(x['end'],x['filed']));return x['val'],x['end']
+    return None
+REV=['Revenues','RevenueFromContractWithCustomerExcludingAssessedTax','RevenueFromContractWithCustomerIncludingAssessedTax','RevenuesNetOfInterestExpense','SalesRevenueNet','RealEstateRevenueNet','OperatingLeasesIncomeStatementLeaseRevenue']
+DA=['DepreciationDepletionAndAmortization','DepreciationAmortizationAndAccretionNet','DepreciationAndAmortization','OtherDepreciationAndAmortization']
+def facts(a):
+    cik,fin,foreign,price=a
+    try:
+        with ZF.open(f'CIK{cik:010d}.json') as f:J=loads(f.read())
+    except KeyError:return cik,None
+    try:return cik,work(J.get('facts') or {},fin,foreign,price)
+    except Exception as e:return cik,{'err':repr(e)[:200]}
+def work(X,fin,foreign,price):
+    G=X.get('us-gaap') or {};I=X.get('ifrs-full') or {};DEI=X.get('dei') or {};o={};ifrs=len(I)>len(G);F=I if ifrs else G
+    rt=['Revenue','RevenueFromContractsWithCustomers'] if ifrs else REV;units={}
+    for t in rt+(['ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','Assets']):
+        for u,L in ((F.get(t) or {}).get('units') or {}).items():
+            if re.fullmatch('[A-Z]{3}',u):units[u]=max(units.get(u,''),max(x['end'] for x in L))
+    if not units:return o
+    cur=max(units,key=lambda u:(units[u],u=='USD'));o['cur']=cur
+    # the tag used most recently leads, so an abandoned one can't freeze the figures
+    def lead(tags):
+        w={t:max((x['end'] for x in ((F.get(t) or {}).get('units') or {}).get(cur,[]) if x.get('start')),default='') for t in tags};m=max(w.values(),default='')
+        return [t for t in tags if w[t] and w[t]==m]+[t for t in tags if w[t] and w[t]!=m]
+    s_rev=series(F,lead(rt),cur);s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
+    s_cf=series(F,['CashFlowsFromUsedInOperatingActivities'] if ifrs else ['NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'],cur)
+    s_op=series(F,lead(['ProfitLossFromOperatingActivities'] if ifrs else ['OperatingIncomeLoss']),cur);src='op'
+    if not s_op and not ifrs:
+        p=series(F,lead(['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest','IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments']),cur);i=series(F,['InterestExpense','InterestExpenseNonoperating','InterestExpenseDebt'],cur)
+        s_op={k:v+i[k] for k,v in p.items() if k in i};src='pre'
+    s_da=series(F,['DepreciationAndAmortisationExpense','AdjustmentsForDepreciationAndAmortisationExpense'] if ifrs else lead(DA),cur)
+    if not ifrs:
+        dep=series(F,['Depreciation'],cur);am=series(F,['AmortizationOfIntangibleAssets'],cur)
+        for k,v in dep.items():s_da.setdefault(k,v+am.get(k,0))
+    old=lambda e:(TODAY-D(e)).days>500
+    rev,ni,op,da=map(ttm,(s_rev,s_ni,s_op,s_da))
+    rev,ni,op,da=[q if q and not old(q['e']) else None for q in (rev,ni,op,da)]
+    if rev and rev['v']>=0:o['rev'],o['end']=R(rev['v']),rev['e']
+    if ni:o['ni']=R(ni['v']);o.setdefault('end',ni['e'])
+    eb=None
+    if op and da and not fin:
+        if op['e']==da['e']:eb=(op['v']+da['v'],op['e'],rev and rev['e']==op['e'] and rev['v'])
+        elif op['fy'][1]==da['fy'][1]:eb=(op['fy'][0]+da['fy'][0],op['fy'][1],rev and rev['fy'][1]==op['fy'][1] and rev['fy'][0])
+        if eb and not(rev and rev['v'] and abs(eb[0])>30*rev['v']):
+            o['ebitda'],o['ebe'],o['src']=R(eb[0]),eb[1],src
+            if eb[2] and eb[2]>0 and eb[0]<eb[2]:o['mg']=round(100*eb[0]/eb[2],1)
+    Yr,Yo,Yd,Yn,Yc=map(years,(s_rev,s_op,s_da,s_ni,s_cf));H=[]
+    for e in sorted(set(Yr)|set(Yn),reverse=True)[:5]:
+        H.append([e,R(Yr[e][1]) if e in Yr else None,R(Yo[e][1]+Yd[e][1]) if e in Yo and e in Yd and not fin else None,R(Yn[e][1]) if e in Yn else None,R(Yc[e][1]) if e in Yc else None])
+    o['h']=H
+    if len(H)>1 and H[0][1] and H[1][1] and H[1][1]>0 and not old(H[0][0]) and 330<(D(H[0][0])-D(H[1][0])).days<400:o['gr']=round(100*(H[0][1]/H[1][1]-1),1)
+    n=inst(DEI,['EntityNumberOfEmployees'],'pure') or inst(DEI,['EntityNumberOfEmployees'],'employees') or inst(DEI,['EntityNumberOfEmployees'],'Employee')
+    if n and not old(n[1]):o['emp']=int(n[0])
+    B=inst(F,['Assets'],cur)
+    if not B or old(B[1]):return o
+    B=B[1];bal=lambda *t,back=6:(inst(F,t,cur,B,back) or [None])[0]
+    if ifrs:cash,debt=bal('CashAndCashEquivalents'),bal('Borrowings')
+    else:
+        cash=bal('CashAndCashEquivalentsAtCarryingValue','CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents','Cash')
+        if cash is not None:cash+=bal('ShortTermInvestments','MarketableSecuritiesCurrent','AvailableForSaleSecuritiesDebtSecuritiesCurrent') or 0
+        def owed(back):
+            a=bal('LongTermDebt','LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities','DebtAndCapitalLeaseObligations','DebtLongtermAndShorttermCombinedAmount',back=back);st=bal('ShortTermBorrowings','CommercialPaper',back=back) or 0
+            nc=bal('LongTermDebtNoncurrent','LongTermDebtAndCapitalLeaseObligations','SeniorLongTermNotes','ConvertibleLongTermNotesPayable','ConvertibleDebtNoncurrent','LongTermNotesPayable','LongTermLineOfCredit','LongTermNotesAndLoans',back=back);c=bal('DebtCurrent',back=back);cu=bal('LongTermDebtCurrent','LongTermDebtAndCapitalLeaseObligationsCurrent','NotesPayableCurrent','ConvertibleNotesPayableCurrent',back=back)
+            if a is None and nc is None and c is None and cu is None and not st:return None
+            parts=(nc or 0)+(c if c is not None else (cu or 0)+st);return max(a+st if a is not None else 0,parts)
+        debt=owed(6)
+        if debt is None:debt=owed(380)
+    o['bal']=B;o['cash']=R(cash);o['debt']=R(debt)
+    if foreign or cur!='USD' or not price:return o
+    # market value: newest share count times the newest published closing price
+    L=[]
+    q=inst(DEI,['EntityCommonStockSharesOutstanding'],'shares')
+    if q:L.append(q)
+    w=[(x['end'],x['filed'],x['val']) for x in ((G.get('WeightedAverageNumberOfSharesOutstandingBasic') or {}).get('units') or {}).get('shares',[])]
+    q=inst(G,['CommonStockSharesOutstanding'],'shares')
+    if q:L.append(q)
+    if w:m=max(w);L.append((m[2],m[0]))
+    L=[x for x in L if x[0]>0 and (TODAY-D(x[1])).days<=215]
+    if not L:return o
+    sh,sd=L[0];pr,pd,hop=price
+    if hop and hop>=sd:o['split']=1;return o
+    mc=sh*pr;fl=inst(DEI,['EntityPublicFloat'],'USD')
+    if fl and fl[0]>0 and not old(fl[1]) and not .3<=mc/fl[0]<=15:o['odd']=1;return o
+    o.update(mc=R(mc),pr=pr,pd=pd,sh=sh,sd=sd)
+    if fin or cash is None:return o
+    if debt is None:
+        i=ttm(series(F,['InterestExpense','InterestExpenseNonoperating','InterestExpenseDebt','InterestPaidNet'],cur))
+        if i and not old(i['e']) and i['v']>.01*mc:o['nodebt']=2;return o
+        o['nodebt']=1
+    ev=mc+(debt or 0)-cash+(bal('MinorityInterest') or 0)+(bal('PreferredStockValue') or 0);o['ev']=R(ev)
+    if ev>0 and o.get('ebitda',0)>0 and ev/o['ebitda']<150:o['x']=round(ev/o['ebitda'],1)
+    return o
+def init(p):
+    global ZF;ZF=zipfile.ZipFile(p)
+def pack(t):
+    z=zlib.compressobj(9,zlib.DEFLATED,-15);return 'export default"'+base64.b64encode(z.compress(t.encode())+z.flush()).decode()+'"'
+# small-company industry code to SEC industry code
+PEER={'11':'0[1-9]','211':'13[12]','212':'1[024]','213':'138','2211':'49[139]','2212':'492','2213':'49[45]','221':'49[1-6]','236':'15','237':'16','238':'17','23':'1[567]','311':'20[0-79]','312':'208|21','313':'22','314':'22','315':'23','316':'31','31':'2[0-3]|31','321':'24','322':'26','323':'27[5-9]','324':'29','325':'28','326':'30','327':'32','331':'33','332':'34','333':'35[0-689]','334':'357|36[67]|38[0-37]','335':'36[0-59]','336':'37','337':'25','3391':'384','339':'39|384','33':'3[3-9]','32':'2[4-9]|3[02]','423':'50','424':'51','42':'5[01]','441':'55','444':'52','445':'54','446':'591','456':'591','448':'56','458':'56','44':'5[2-9]','45':'5[2-9]','484':'42','481':'45','483':'44','488':'47','48':'4[0-7]','49':'4[0-7]','5132':'7372','5112':'7372','512':'78','517':'48[1-29]','515':'48[34]','516':'48[34]','518':'737','51':'27[1-4]|48|737|78','531':'65|6798','532':'735|751','53':'65|735|751','5413':'871','5415':'737','5416':'874','5417':'873','5418':'731','541':'87|73[17]','5613':'736','5617':'734','5616':'738','561':'73[2468]','562':'495','56':'73[2468]|495','61':'82','621':'80[01789]','622':'806','623':'805','62':'80|83','71':'79','721':'70','722':'58','72':'70|58','8111':'75','811':'75|76','812':'72','81':'7[256]'}
+NOTE={'1.01':'Signed a major agreement','1.02':'Ended a major agreement','1.03':'Bankruptcy or receivership','2.01':'Completed a purchase or sale','2.05':'Costs of closing or cutting operations','2.06':'Wrote down assets','3.01':'Warned about its stock listing','4.01':'Changed auditors','4.02':'Said past financials can’t be relied on','5.01':'Change of control','2.02':'Results','5.02':'Change in directors or top managers','5.07':'Shareholder vote'}
+def main():
+    J=json.loads(get(SEC+'/files/company_tickers_exchange.json'));fi={k:i for i,k in enumerate(J['fields'])};C={}
+    for r in J['data']:C.setdefault(r[fi['cik']],{'n':r[fi['name']],'t':[],'x':r[fi['exchange']] or ''})['t'].append(r[fi['ticker']])
+    h=get(SEC+'/data-research/sec-markets-data/fails-deliver-data').decode('utf8','replace');P={}
+    for u in list(dict.fromkeys(re.findall(r'href="([^"]*cnsfails[^"]*\.zip)"',h)))[:14]:
+        z=zipfile.ZipFile(io.BytesIO(get(u if u.startswith('http') else SEC+u)))
+        for l in z.read(z.namelist()[0]).decode('latin1').split('\n'):
+            p=l.split('|')
+            if len(p)>5 and p[0].isdigit():
+                try:v=float(p[5])
+                except ValueError:continue
+                if v>0:P.setdefault(re.sub('[^A-Z]','',p[2]),{})[p[0]]=v
+    def price(t):
+        q=sorted(P.get(re.sub('[^A-Z]','',t),{}).items())
+        if not q:return None
+        d=lambda s:f'{s[:4]}-{s[4:6]}-{s[6:8]}';hop=None
+        for (a,x),(b,y) in zip(q,q[1:]):
+            if y/x>2.2 or y/x<.45:hop=d(b)
+        return (q[-1][1],d(q[-1][0]),hop) if (TODAY-D(d(q[-1][0]))).days<=80 else None
+    print('LISTED',len(C),'priced symbols',len(P))
+    z=zipfile.ZipFile(get(SEC+'/Archives/edgar/daily-index/bulkdata/submissions.zip',TMP+'/s.zip'));jobs=[]
+    for cik in list(C):
+        try:s=loads(z.read(f'CIK{cik:010d}.json'))
+        except KeyError:del C[cik];continue
+        c=C[cik];f=s['filings']['recent'];n=len(f['form']);K={}
+        c['sic']=s.get('sic') or '';c['sd']=s.get('sicDescription') or '';b=(s.get('addresses') or {}).get('business') or {};c['city']=(b.get('city') or '').title();c['st']=b.get('stateOrCountry') or '';c['pl']=b.get('stateOrCountryDescription') or '';c['ph']=s.get('phone') or '';c['web']=s.get('website') or '';c['inc']=s.get('stateOfIncorporationDescription') or '';c['f']=[];c['fl']=[]
+        seen={'10-Q':0,'8-K':0,'6-K':0,'DEF 14A':0}
+        for i in range(n):
+            t,d=f['form'][i],f['filingDate'][i];K[t]=max(K.get(t,''),d);link=[t,d,f['accessionNumber'][i].replace('-',''),f['primaryDocument'][i]]
+            it=[x for x in (f['items'][i] or '').split(',') if x in NOTE] if t=='8-K' else []
+            if t=='8-K' and (TODAY-D(d)).days<=365:
+                for x in it:
+                    if x in('1.03','3.01','4.02','5.01','2.01'):c['fl'].append([x,d,link[2],link[3]])
+            if t in('10-K','20-F','40-F','10-KT') and sum(q[0]==t for q in c['f'])<3:c['f'].append(link+[''])
+            elif t in seen and seen[t]<{'10-Q':1,'8-K':4,'6-K':2,'DEF 14A':1}[t]:seen[t]+=1;c['f'].append(link+['. '.join(NOTE[x] for x in it[:2])])
+        c['fl']=c['fl'][:8]
+        # funds and trusts that file no company reports are left out
+        rep=max((K.get(t,'') for t in('10-K','10-Q','20-F','40-F','10-KT','10-Q/A','10-K/A','6-K')),default='')
+        if not rep or (TODAY-D(rep)).days>550:del C[cik];continue
+        c['for']=max(K.get('20-F',''),K.get('40-F',''))>max(K.get('10-K',''),K.get('10-Q',''))
+        sic=int(c['sic'] or 0);c['fin']=6000<=sic<=6499 or sic in(6770,6189,6221);jobs.append((cik,c['fin'],c['for'],price(c['t'][0])))
+    z.close();os.remove(TMP+'/s.zip');print('REPORTING',len(C))
+    p=get(SEC+'/Archives/edgar/daily-index/xbrl/companyfacts.zip',TMP+'/f.zip');bad=0
+    with MP.Pool(os.cpu_count() or 2,init,(p,)) as pool:
+        for cik,o in pool.imap_unordered(facts,jobs,chunksize=8):
+            if o and o.get('err'):bad+=1;print('ERR',cik,o['err']) if bad<6 else None;o=None
+            C[cik]['o']=o or {}
+    os.remove(p);cl=lambda x:'' if x is None else re.sub(r'[|\n\r\t]+',' ',str(x)).strip()
+    num=lambda x:'' if x is None else '%g'%(float('%.4g'%(x/1e6)))
+    N=os.environ.get('PUB_SHARDS');SH=int(N or 60);B=[[] for _ in range(SH)];rows=[];S={}
+    for cik,c in sorted(C.items(),key=lambda q:-(q[1]['o'].get('mc') or 0)):
+        o=c['o'];S[c['sic']]=c['sd']
+        rows.append('|'.join(map(cl,[cik,c['t'][0],c['n'],c['x'],c['sic'],c['st'],c['city'],o.get('cur',''),o.get('end',''),num(o.get('rev')),num(o.get('ebitda')),o.get('mg',''),num(o.get('ni')),num(o.get('mc')),num(o.get('ev')),o.get('x',''),o.get('gr',''),o.get('emp','')])))
+        B[cik%SH].append(str(cik)+'\t'+json.dumps({'t':c['t'][:6],'pl':c['pl'],'ph':c['ph'],'web':c['web'],'inc':c['inc'],'fin':int(c['fin']),'for':int(c['for']),'f':c['f'],'fl':c['fl'],**{k:v for k,v in o.items() if k not in('cur','rev','ebitda','mg','ni','mc','ev','x','gr','emp') and v is not None}},separators=(',',':'),ensure_ascii=False))
+    n=lambda k:sum(1 for c in C.values() if c['o'].get(k) is not None);stat={'n':len(C),'rev':n('rev'),'ebitda':n('ebitda'),'mc':n('mc'),'ev':n('ev'),'x':n('x')}
+    print('PUBLIC',stat,'errors',bad)
+    if os.environ.get('SEC') is None and (len(C)<4000 or stat['rev']<2500 or stat['mc']<2000 or bad>200):raise SystemExit('Too few public companies came through. The old data stays.')
+    # what public companies in each small-company industry look like
+    Q={}
+    for k,rx in PEER.items():
+        L=[(cik,c['o']) for cik,c in C.items() if re.match(rx,c['sic']) and not c['fin'] and c['o'].get('x') and c['o'].get('rev',0)>5e6]
+        if len(L)<5:continue
+        xs=sorted(o['x'] for _,o in L);m=[o['mg'] for _,o in L if o.get('mg') is not None];g=[o['gr'] for _,o in L if o.get('gr') is not None];L.sort(key=lambda q:q[1]['rev'])
+        Q[k]=[len(L),round(ST.median(xs),1),round(xs[len(xs)//4],1),round(xs[len(xs)*3//4],1),round(ST.median(m),1) if m else None,round(ST.median(g),1) if g else None,[[C[i]['t'][0],cl(C[i]['n']),num(o['rev']),o['x']] for i,o in L[:5]]]
+    pd=max((c['o'].get('pd','') for c in C.values()),default='');meta={**stat,'built':TODAY.isoformat(),'price':pd,'filed':max((q[1] for c in C.values() for q in c['f']),default='')}
+    open(OUT+'/list.js','w').write(pack('\n'.join(rows)))
+    for i,b in enumerate(B):open(f'{OUT}/{i}.js','w').write(pack('\n'.join(b)))
+    open(OUT+'/index.js','w').write(f'export const PUB={json.dumps(meta)};\nexport const SHARDS={SH};\nexport const SIC={json.dumps(S,ensure_ascii=False)};\nexport const PEERS={json.dumps(Q,ensure_ascii=False)};\nexport const NOTE={json.dumps(NOTE,ensure_ascii=False)};\n')
+    print('PEERS',{k:v[:6] for k,v in Q.items()})
+if __name__=='__main__':main()
