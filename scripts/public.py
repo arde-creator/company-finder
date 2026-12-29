@@ -20,7 +20,7 @@ def get(u,f=None):
     raise SystemExit(f'SEC file failed: {u} {err}')
 D=lambda s:dt.date.fromisoformat(s)
 R=lambda x:None if x is None else float('%.4g'%x)
-def series(F,tags,cur):
+def series(F,tags,cur,big=()):
     """{(start,end):value}, the first tag in the list winning each period"""
     S={}
     for t in tags:
@@ -29,7 +29,10 @@ def series(F,tags,cur):
             if x.get('start'):
                 k=(x['start'],x['end'])
                 if k not in L or x['filed']>=L[k][0]:L[k]=(x['filed'],x['val'])
-        for k,v in L.items():S.setdefault(k,v[1])
+        for k,v in L.items():
+            # a total can't be smaller than one of its parts, so the larger revenue tag wins
+            if big and t in big and k in S:S[k]=max(S[k],v[1])
+            else:S.setdefault(k,v[1])
     return S
 def near(S,s,e,tol=9):
     b=None
@@ -41,6 +44,10 @@ def years(S):
     Y={}
     for (a,z),v in S.items():
         if 340<=(D(z)-D(a)).days<=385:Y[z]=(a,v)
+    if FYE:
+        def off(z):
+            d=D(z);return min(abs((d-dt.date(d.year+k,FYE[0],min(FYE[1],28))).days) for k in(-1,0,1))
+        K={z:q for z,q in Y.items() if off(z)<=16};Y=K or Y
     return Y
 def ttm(S):
     """last twelve months: last full year, plus this year so far, less the same months a year ago"""
@@ -62,8 +69,10 @@ def inst(F,tags,cur,at=None,back=6):
     return None
 REV=['Revenues','RevenueFromContractWithCustomerExcludingAssessedTax','RevenueFromContractWithCustomerIncludingAssessedTax','RevenuesNetOfInterestExpense','SalesRevenueNet','RealEstateRevenueNet','OperatingLeasesIncomeStatementLeaseRevenue']
 DA=['DepreciationDepletionAndAmortization','DepreciationAmortizationAndAccretionNet','DepreciationAndAmortization','OtherDepreciationAndAmortization']
+FYE=None
 def facts(a):
-    cik,fin,foreign,price=a
+    global FYE
+    cik,fin,foreign,price,fy=a;FYE=(int(fy[:2]),int(fy[2:])) if re.fullmatch('(0[1-9]|1[0-2])[0-3][0-9]',fy or '') else None
     try:
         with ZF.open(f'CIK{cik:010d}.json') as f:J=loads(f.read())
     except KeyError:return cik,None
@@ -81,7 +90,7 @@ def work(X,fin,foreign,price):
     def lead(tags):
         w={t:max((x['end'] for x in ((F.get(t) or {}).get('units') or {}).get(cur,[]) if x.get('start')),default='') for t in tags};m=max(w.values(),default='')
         return [t for t in tags if w[t] and w[t]==m]+[t for t in tags if w[t] and w[t]!=m]
-    s_rev=series(F,lead(rt),cur);s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
+    s_rev=series(F,lead(rt),cur,() if ifrs else REV[:2]);s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
     s_cf=series(F,['CashFlowsFromUsedInOperatingActivities'] if ifrs else ['NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'],cur)
     s_op=series(F,lead(['ProfitLossFromOperatingActivities'] if ifrs else ['OperatingIncomeLoss']),cur);src='op'
     if not s_op and not ifrs:
@@ -91,7 +100,7 @@ def work(X,fin,foreign,price):
     if not ifrs:
         dep=series(F,['Depreciation'],cur);am=series(F,['AmortizationOfIntangibleAssets'],cur)
         for k,v in dep.items():s_da.setdefault(k,v+am.get(k,0))
-    old=lambda e:(TODAY-D(e)).days>500
+    lim=760 if foreign else 500;old=lambda e:(TODAY-D(e)).days>lim
     rev,ni,op,da=map(ttm,(s_rev,s_ni,s_op,s_da))
     rev,ni,op,da=[q if q and not old(q['e']) else None for q in (rev,ni,op,da)]
     if rev and rev['v']>=0:o['rev'],o['end']=R(rev['v']),rev['e']
@@ -107,10 +116,18 @@ def work(X,fin,foreign,price):
     for e in sorted(set(Yr)|set(Yn),reverse=True)[:5]:
         H.append([e,R(Yr[e][1]) if e in Yr else None,R(Yo[e][1]+Yd[e][1]) if e in Yo and e in Yd and not fin else None,R(Yn[e][1]) if e in Yn else None,R(Yc[e][1]) if e in Yc else None])
     o['h']=H
-    if len(H)>1 and H[0][1] and H[1][1] and H[1][1]>0 and not old(H[0][0]) and 330<(D(H[0][0])-D(H[1][0])).days<400:o['gr']=round(100*(H[0][1]/H[1][1]-1),1)
+    if len(H)>1 and H[0][1] and H[1][1] and H[1][1]>0 and not old(H[0][0]) and 330<(D(H[0][0])-D(H[1][0])).days<400 and H[0][1]/H[1][1]<6:o['gr']=round(100*(H[0][1]/H[1][1]-1),1)
     n=inst(DEI,['EntityNumberOfEmployees'],'pure') or inst(DEI,['EntityNumberOfEmployees'],'employees') or inst(DEI,['EntityNumberOfEmployees'],'Employee')
     if n and not old(n[1]):o['emp']=int(n[0])
     B=inst(F,['Assets'],cur)
+    # some filings are tagged in the wrong scale; a result many times everything the company owns is one of those
+    top=10*max(B[0] if B else 0,o.get('rev') or 0)
+    if top:
+        for k in('ni','ebitda'):
+            if abs(o.get(k) or 0)>top:o.pop(k);o.pop('mg',None)
+        for r in H:
+            for i in(2,3,4):
+                if r[i] is not None and abs(r[i])>10*top:r[i]=None
     if not B or old(B[1]):return o
     B=B[1];bal=lambda *t,back=6:(inst(F,t,cur,B,back) or [None])[0]
     if ifrs:cash,debt=bal('CashAndCashEquivalents'),bal('Borrowings')
@@ -159,7 +176,7 @@ NOTE={'1.01':'Signed a major agreement','1.02':'Ended a major agreement','1.03':
 def main():
     J=json.loads(get(SEC+'/files/company_tickers_exchange.json'));fi={k:i for i,k in enumerate(J['fields'])};C={}
     for r in J['data']:C.setdefault(r[fi['cik']],{'n':r[fi['name']],'t':[],'x':r[fi['exchange']] or ''})['t'].append(r[fi['ticker']])
-    h=get(SEC+'/data-research/sec-markets-data/fails-deliver-data').decode('utf8','replace');P={}
+    h=get(SEC+'/data-research/sec-markets-data/fails-deliver-data').decode('utf8','replace');P={};AD=set()
     for u in list(dict.fromkeys(re.findall(r'href="([^"]*cnsfails[^"]*\.zip)"',h)))[:14]:
         z=zipfile.ZipFile(io.BytesIO(get(u if u.startswith('http') else SEC+u)))
         for l in z.read(z.namelist()[0]).decode('latin1').split('\n'):
@@ -167,10 +184,13 @@ def main():
             if len(p)>5 and p[0].isdigit():
                 try:v=float(p[5])
                 except ValueError:continue
-                if v>0:P.setdefault(re.sub('[^A-Z]','',p[2]),{})[p[0]]=v
+                k=re.sub('[^A-Z]','',p[2])
+                if v>0:P.setdefault(k,{})[p[0]]=v
+                # depositary shares stand for several ordinary shares, so price times shares would be wrong
+                if re.search(r'\b(ADR|ADS|ADRS|AMER DEP|AMERICAN DEP|SPONS|SPON|DEPOSITARY)\b|\(ADS|\bSHS ADS',p[4].upper()):AD.add(k)
     def price(t):
         q=sorted(P.get(re.sub('[^A-Z]','',t),{}).items())
-        if not q:return None
+        if not q or re.sub('[^A-Z]','',t) in AD:return None
         d=lambda s:f'{s[:4]}-{s[4:6]}-{s[6:8]}';hop=None
         for (a,x),(b,y) in zip(q,q[1:]):
             if y/x>2.2 or y/x<.45:hop=d(b)
@@ -181,7 +201,7 @@ def main():
         try:s=loads(z.read(f'CIK{cik:010d}.json'))
         except KeyError:del C[cik];continue
         c=C[cik];f=s['filings']['recent'];n=len(f['form']);K={}
-        c['sic']=s.get('sic') or '';c['sd']=s.get('sicDescription') or '';b=(s.get('addresses') or {}).get('business') or {};c['city']=(b.get('city') or '').title();c['st']=b.get('stateOrCountry') or '';c['pl']=b.get('stateOrCountryDescription') or '';c['ph']=s.get('phone') or '';c['web']=s.get('website') or '';c['inc']=s.get('stateOfIncorporationDescription') or '';c['f']=[];c['fl']=[]
+        c['sic']=s.get('sic') or '';c['sd']=s.get('sicDescription') or '';b=(s.get('addresses') or {}).get('business') or {};c['city']=(b.get('city') or '').strip(' ,').title();c['st']=b.get('stateOrCountry') or '';c['pl']=b.get('stateOrCountryDescription') or '';c['ph']=s.get('phone') or '';c['web']=s.get('website') or '';c['inc']=s.get('stateOfIncorporationDescription') or '';c['f']=[];c['fl']=[]
         seen={'10-Q':0,'8-K':0,'6-K':0,'DEF 14A':0}
         for i in range(n):
             t,d=f['form'][i],f['filingDate'][i];K[t]=max(K.get(t,''),d);link=[t,d,f['accessionNumber'][i].replace('-',''),f['primaryDocument'][i]]
@@ -194,9 +214,9 @@ def main():
         c['fl']=c['fl'][:8]
         # funds and trusts that file no company reports are left out
         rep=max((K.get(t,'') for t in('10-K','10-Q','20-F','40-F','10-KT','10-Q/A','10-K/A','6-K')),default='')
-        if not rep or (TODAY-D(rep)).days>550:del C[cik];continue
+        if not rep or (TODAY-D(rep)).days>550 or re.search(r'\b(ETF|ETN|ETP)\b',c['n']) or (c['sic']=='6221' and re.search(r'\b(Trust|Fund)\b',c['n'],re.I)):del C[cik];continue
         c['for']=max(K.get('20-F',''),K.get('40-F',''))>max(K.get('10-K',''),K.get('10-Q',''))
-        sic=int(c['sic'] or 0);c['fin']=6000<=sic<=6499 or sic in(6770,6189,6221);jobs.append((cik,c['fin'],c['for'],price(c['t'][0])))
+        sic=int(c['sic'] or 0);c['fin']=6000<=sic<=6499 or sic in(6770,6189,6221);jobs.append((cik,c['fin'],c['for'],price(c['t'][0]),s.get('fiscalYearEnd')))
     z.close();os.remove(TMP+'/s.zip');print('REPORTING',len(C))
     p=get(SEC+'/Archives/edgar/daily-index/xbrl/companyfacts.zip',TMP+'/f.zip');bad=0
     with MP.Pool(os.cpu_count() or 2,init,(p,)) as pool:
