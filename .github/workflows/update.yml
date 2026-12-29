@@ -32,9 +32,13 @@ jobs:
         if: steps.check.outputs.changed == 'false' && github.event_name != 'schedule'
         uses: actions/cache/restore@v6
         with: { path: site/data, key: "data-${{ hashFiles('last-update.json', 'scripts/**') }}" }
+      - name: Bring back yesterday's copy as a fallback
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/cache/restore@v6
+        with: { path: site/data, key: "none-${{ github.run_id }}", restore-keys: "data-" }
       - name: Get the matching tool
         if: steps.check.outputs.changed == 'true' || (github.event_name != 'schedule' && steps.old.outputs.cache-hit != 'true')
-        run: pip install -q duckdb
+        run: pip install -q duckdb orjson
       - name: Rebuild the company data
         id: build
         if: steps.check.outputs.changed == 'true' || (github.event_name != 'schedule' && steps.old.outputs.cache-hit != 'true')

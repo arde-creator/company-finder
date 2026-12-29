@@ -8,5 +8,6 @@ for(const c of (await D.load('KY')).filter(c=>/^consolidated mech/i.test(c.name)
 
 const w=o.filter(c=>c.web);L('Ohio websites',(100*w.length/o.length).toFixed(1)+'%');for(let i=0;i<8;i++){const c=w[Math.floor(i*w.length/8)];L('  ',c.name,'|',c.city,'|',c.web)}
 const t=o.find(c=>/^gardiner service/i.test(c.name))||w[0],d=await D.detail(D.cid(t));L('detail',D.cid(t),JSON.stringify(d).slice(0,900));if(!d)throw new Error('Company details are missing.');
-for(const f of ['company.html','company.js','records.js'])(await import('node:fs')).accessSync(new URL('../site/'+f,import.meta.url));
+for(const f of ['company.html','company.js','records.js','public.html','public.js'])(await import('node:fs')).accessSync(new URL('../site/'+f,import.meta.url));
 {const m=D.META;L('states',m.reg?.join(' '),'licenses',m.lic?.join(' '),'companies registered',m.nreg,'licensed',m.nlic);L('labor',m.osha,m.nosha,m.wage,m.nwage);if(!(m.nreg>50000))throw new Error('State registry matches are missing.')}
+{const p=await import('../site/data/pub/index.js');L('public',JSON.stringify(p.PUB),Object.keys(p.PEERS).length,'industries');if(!(p.PUB.n>4000))throw new Error('Public companies are missing.')}
