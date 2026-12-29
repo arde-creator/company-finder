@@ -12,7 +12,7 @@ export const CHECKS=[
 ['customers','Customers','Who buys, and how concentrated they are','Look for client lists, public contracts and case studies.'],
 ['age','Operating history','Years in business and past owners','Look up the filing date in the state business registry.'],
 ['license','Licenses','State and trade licenses in good standing','Search the state licensing board by company name.'],
-['legal','Legal and safety','Lawsuits, liens and OSHA citations','Search county court records and the OSHA inspection database.'],
+['legal','Legal and safety','Lawsuits, liens, safety and wage cases','Search county court records.'],
 ['reviews','Reputation','Customer reviews and complaints','Read the newest Google reviews and the Better Business Bureau page.']];
 export const METRICS=[['revenue','Revenue'],['ebitda','EBITDA'],['ev','Enterprise value'],['employees','Employees'],['growth','Revenue growth'],['gross','Gross margin'],['debt','Debt and liens'],['contracts','Government contracts'],['payroll','Payroll clue (PPP loan)']];
 export const BASIS={reported:'Reported',forecast:'Forecast',estimate:'Estimate',calculated:'Calculated',unconfirmed:'Unconfirmed',you:'You entered',missing:'Not found'};

@@ -9,6 +9,7 @@ A website that rebuilds its own data. Every day at about 5 a.m. Eastern, GitHub 
 | SBA loans | SBA 7(a) and 504 loan files | Quarterly |
 | State registrations | CO, CT, DC, NY, OR, PA and TX open registries | Daily |
 | Licenses | CO, CT, DE, IL, NY, OR, TX and WA open license files | Daily |
+| OSHA inspections, wage cases | Labor Department open data files | Daily |
 | Permits, inspections, penalties | EPA ECHO | Weekly |
 | Federal contracts and parent company | USAspending.gov | Looked up live by the visitor's browser |
 | Revenue per employee | Census Bureau, 2022 Economic Census | Fixed until the next census |

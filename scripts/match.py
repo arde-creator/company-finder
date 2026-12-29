@@ -18,6 +18,9 @@ CSV="read_csv('%s',header=true,all_varchar=true,quote='\"',escape='\"',ignore_er
 # state registries and licenses
 import registries
 registries.run(c,T,CSV,out,grouped)
+# OSHA inspections and wage cases
+import labor
+labor.run(c,T,CSV,out,grouped)
 # SBA 7(a) and 504 loans
 parts=[]
 for f in sorted(glob.glob(T+'/sba_*')):
