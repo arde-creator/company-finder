@@ -94,8 +94,9 @@ def work(X,fin,foreign,price):
     s_rev=series(F,lead(rt),cur,() if ifrs else REV[:2])
     if fin and not ifrs:
         a=series(F,['InterestAndDividendIncomeOperating'],cur);b=series(F,['NoninterestIncome'],cur)
-        for k,v in a.items():
-            if k in b and s_rev.get(k,0)<.6*(v+b[k]):s_rev[k]=v+b[k]
+        # banks tag only part of their income as revenue; interest plus fee income is the whole
+        both={k:v+b[k] for k,v in a.items() if k in b}
+        if any(s_rev.get(k,0)<.6*v for k,v in both.items() if (TODAY-D(k[1])).days<800):s_rev=both
     s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
     s_cf=series(F,['CashFlowsFromUsedInOperatingActivities'] if ifrs else ['NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'],cur)
     s_op=series(F,lead(['ProfitLossFromOperatingActivities'] if ifrs else ['OperatingIncomeLoss']),cur);src='op'
@@ -134,6 +135,7 @@ def work(X,fin,foreign,price):
         for r in H:
             for i in(2,3,4):
                 if r[i] is not None and abs(r[i])>10*top:r[i]=None
+    if B and not fin and 0<(o.get('rev') or 0)<.02*B[0] and B[0]>1e9 and (o.get('ni') or 0)>o['rev']:o.pop('rev');o.pop('mg',None);o.pop('gr',None)
     if not B or old(B[1]):return o
     B=B[1];bal=lambda *t,back=6:(inst(F,t,cur,B,back) or [None])[0]
     if ifrs:cash,debt=bal('CashAndCashEquivalents'),bal('Borrowings')
@@ -164,6 +166,7 @@ def work(X,fin,foreign,price):
     sh,sd=L[0];pr,pd,hop=price
     if hop and hop>=sd:o['split']=1;return o
     mc=sh*pr;fl=inst(DEI,['EntityPublicFloat'],'USD')
+    if (o.get('rev') or 0)>1e8 and mc>150*o['rev']:o['odd']=1;return o
     if fl and fl[0]>0 and not (.3<=mc/fl[0]<=15 if not old(fl[1]) else (TODAY-D(fl[1])).days>1100 or .05<=mc/fl[0]<=40):o['odd']=1;return o
     o.update(mc=R(mc),pr=pr,pd=pd,sh=sh,sd=sd)
     if fin or cash is None:return o
@@ -181,6 +184,7 @@ def pack(t):
 # small-company industry code to SEC industry code
 PEER={'11':'0[1-9]','211':'13[12]','212':'1[024]','213':'138','2211':'49[139]','2212':'492','2213':'49[45]','221':'49[1-6]','236':'15','237':'16','238':'17','23':'1[567]','311':'20[0-79]','312':'208|21','313':'22','314':'22','315':'23','316':'31','31':'2[0-3]|31','321':'24','322':'26','323':'27[5-9]','324':'29','325':'28','326':'30','327':'32','331':'33','332':'34','333':'35[0-689]','334':'357|36[67]|38[0-37]','335':'36[0-59]','336':'37','337':'25','3391':'384','339':'39|384','33':'3[3-9]','32':'2[4-9]|3[02]','423':'50','424':'51','42':'5[01]','441':'55','444':'52','445':'54','446':'591','456':'591','448':'56','458':'56','44':'5[2-9]','45':'5[2-9]','484':'42','481':'45','483':'44','488':'47','48':'4[0-7]','49':'4[0-7]','5132':'7372','5112':'7372','512':'78','517':'48[1-29]','515':'48[34]','516':'48[34]','518':'737','51':'27[1-4]|48|737|78','531':'65|6798','532':'735|751','53':'65|735|751','5413':'871','5415':'737','5416':'874','5417':'873','5418':'731','541':'87|73[17]','5613':'736','5617':'734','5616':'738','561':'73[2468]','562':'495','56':'73[2468]|495','61':'82','621':'80[01789]','622':'806','623':'805','62':'80|83','71':'79','721':'70','722':'58','72':'70|58','8111':'75','811':'75|76','812':'72','81':'7[256]'}
 NOTE={'1.01':'Signed a major agreement','1.02':'Ended a major agreement','1.03':'Bankruptcy or receivership','2.01':'Completed a purchase or sale','2.05':'Costs of closing or cutting operations','2.06':'Wrote down assets','3.01':'Warned about its stock listing','4.01':'Changed auditors','4.02':'Said past financials can’t be relied on','5.01':'Change of control','2.02':'Results','5.02':'Change in directors or top managers','5.07':'Shareholder vote'}
+US=set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI'.split())
 def main():
     J=json.loads(get(SEC+'/files/company_tickers_exchange.json'));fi={k:i for i,k in enumerate(J['fields'])};C={}
     for r in J['data']:C.setdefault(r[fi['cik']],{'n':r[fi['name']],'t':[],'x':r[fi['exchange']] or ''})['t'].append(r[fi['ticker']])
@@ -236,7 +240,7 @@ def main():
     N=os.environ.get('PUB_SHARDS');SH=int(N or 60);B=[[] for _ in range(SH)];rows=[];S={}
     for cik,c in sorted(C.items(),key=lambda q:-(q[1]['o'].get('mc') or 0)):
         o=c['o'];S[c['sic']]=c['sd']
-        rows.append('|'.join(map(cl,[cik,c['t'][0],c['n'],c['x'],c['sic'],c['st'],c['city'],o.get('cur',''),o.get('end',''),num(o.get('rev')),num(o.get('ebitda')),o.get('mg',''),num(o.get('ni')),num(o.get('mc')),num(o.get('ev')),o.get('x',''),o.get('gr',''),o.get('emp','')])))
+        rows.append('|'.join(map(cl,[cik,c['t'][0],c['n'],c['x'],c['sic'],c['st'] if c['st'] in US else '',c['city'],o.get('cur',''),o.get('end',''),num(o.get('rev')),num(o.get('ebitda')),o.get('mg',''),num(o.get('ni')),num(o.get('mc')),num(o.get('ev')),o.get('x',''),o.get('gr',''),o.get('emp',''),'' if c['st'] in US else c['pl']])))
         B[cik%SH].append(str(cik)+'\t'+json.dumps({'t':c['t'][:6],'pl':c['pl'],'ph':c['ph'],'web':c['web'],'inc':c['inc'],'fin':int(c['fin']),'for':int(c['for']),'f':c['f'],'fl':c['fl'],**{k:v for k,v in o.items() if k not in('cur','rev','ebitda','mg','ni','mc','ev','x','gr','emp') and v is not None}},separators=(',',':'),ensure_ascii=False))
     n=lambda k:sum(1 for c in C.values() if c['o'].get(k) is not None);stat={'n':len(C),'rev':n('rev'),'ebitda':n('ebitda'),'mc':n('mc'),'ev':n('ev'),'x':n('x')}
     print('PUBLIC',stat,'errors',bad)
