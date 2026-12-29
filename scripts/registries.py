@@ -37,10 +37,10 @@ LIC={
  dict(nm='business_name',no='license_number',ty='category',iss="''",ex=d('current_license_valid_to'),ok='true',raw="'Active'",dis="''",city='city',st='state',zip='zip')),
 'NY':('data.ny.gov','i4jv-zkey','business_name,certificate_number,issued_date,expiration_date,status,city,state,zip_code,business_has_outstanding_wage_assessments,business_has_been_debarred,business_has_final_determination_for_violation_of_labor_or_tax_law,business_has_final_determination_safety_standard_violations','',
  dict(nm='business_name',no='certificate_number',ty="'Public works contractor'",iss=d('issued_date'),ex=d('expiration_date'),ok="status='Active'",raw='status',dis="(CASE WHEN business_has_outstanding_wage_assessments='Yes' THEN 'W' ELSE '' END)||(CASE WHEN business_has_been_debarred='Yes' THEN 'B' ELSE '' END)||(CASE WHEN business_has_final_determination_for_violation_of_labor_or_tax_law='Yes' THEN 'L' ELSE '' END)||(CASE WHEN business_has_final_determination_safety_standard_violations='Yes' THEN 'S' ELSE '' END)",city='city',st='state',zip='zip_code')),
-'TX':('data.texas.gov','7358-krk7','business_name,license_number,license_type,license_expiration_date_mmddccyy,business_city_state_zip',"business_city_state_zip is not null and license_type not like '%25Apprentice%25'",
+'TX':('data.texas.gov','7358-krk7','business_name,license_number,license_type,license_expiration_date_mmddccyy,business_city_state_zip','',
  dict(nm='business_name',no='license_number',ty='license_type',iss="''",ex='license_expiration_date_mmddccyy',ok='true',raw="'Active'",dis="''",city="regexp_extract(business_city_state_zip,'^(.*?),? +[A-Z]{2} +[0-9]',1)",st="regexp_extract(business_city_state_zip,' ([A-Z]{2}) +[0-9]',1)",zip="regexp_extract(business_city_state_zip,'([0-9]{5})',1)")),
 }
-def get(u,f,n=4):
+def get(u,f,n=6):
     for i in range(n):
         try:
             with urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=300) as r,open(f,'wb') as o:
@@ -48,7 +48,7 @@ def get(u,f,n=4):
             if os.path.getsize(f)<40:raise OSError('empty')
             return True
         except Exception as e:
-            err=e;time.sleep(float(os.environ.get('WAIT_S',8))*(i+1))
+            err=e;time.sleep(float(os.environ.get('WAIT_S',15))*(i+1))
     print('SKIPPED',u[:90],err);return False
 def fetch(T):
     J=[]
@@ -98,7 +98,7 @@ def run(c,T,CSV,out,grouped):
     for s in ls:
         m=LIC[s][4];L.append(f"SELECT '{s}' reg,key({m['nm']}) k,{m['no']} no,{m['ty']} ty,{m['iss']} iss,{m['ex']} ex,({m['ok']})::INT ok,{m['raw']} raw,{m['dis']} dis,lower({m['city']}) city,upper({m['st']}) st,left({m['zip']},5) zip FROM {CSV%(f'{T}/lic_{s}.csv')}")
     if L:
-        c.execute("CREATE TABLE lc AS SELECT DISTINCT * FROM ("+' UNION ALL '.join(L)+") WHERE k<>'' AND k IN (SELECT k FROM cx)")
+        c.execute("CREATE TABLE lc AS SELECT DISTINCT * FROM ("+' UNION ALL '.join(L)+") WHERE k<>'' AND ty NOT ILIKE '%apprentice%' AND k IN (SELECT k FROM cx)")
         out('lic',grouped("SELECT c.id,x.reg,x.no,x.ty,x.iss,x.ex,x.ok,x.raw,x.dis FROM cx c JOIN lc x ON x.k=c.k AND x.st=c.st AND (x.city=c.city OR (c.zip<>'' AND left(c.zip,3)=left(x.zip,3))) WHERE x.ok=1 OR x.dis<>'' ORDER BY c.id,x.ok DESC,x.dis DESC,x.ex DESC",6))
     else:out('lic',[])
     json.dump({'reg':rs,'lic':ls},open(T+'/states.json','w'))
