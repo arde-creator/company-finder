@@ -15,16 +15,17 @@
   "IL",
   "NY",
   "OR",
+  "TX",
   "WA"
  ],
  "nreg": 185112,
- "nlic": 22696,
+ "nlic": 23246,
  "places": "2026-12-16",
  "epa": "2026-12-20",
- "web": 362236,
- "built": "2026-12-28",
+ "web": 362237,
+ "built": "2026-12-29",
  "filings": "2026-11-24",
  "loans": "2026-09-30",
  "total": 664682,
- "sig": "F_SCH_H_2025_Latest.zip|Tue, 01 Dec 2026 13:31:55 GMT\nF_5500_SF_2025_Latest.zip|Tue, 01 Dec 2026 13:23:19 GMT\nF_5500_2025_Latest.zip|Tue, 01 Dec 2026 13:16:54 GMT\nF_SCH_H_2024_Latest.zip|Tue, 01 Dec 2026 13:31:52 GMT\nF_5500_SF_2024_Latest.zip|Tue, 01 Dec 2026 13:22:50 GMT\nF_5500_2024_Latest.zip|Tue, 01 Dec 2026 13:16:49 GMT\nF_SCH_H_2023_Latest.zip|Tue, 01 Dec 2026 13:31:48 GMT\nF_5500_SF_2023_Latest.zip|Tue, 01 Dec 2026 13:22:20 GMT\nF_5500_2023_Latest.zip|Tue, 01 Dec 2026 13:16:42 GMT\nFOIA_7a_FY2020_Present_asof_260930.csv|FOIA_7a_FY2020_Present_asof_260930.csv\nFOIA_504_FY2010_Present_asof_260930.csv|FOIA_504_FY2010_Present_asof_260930.csv\nFOIA_7a_FY2010_FY2019_asof_260930.csv|FOIA_7a_FY2010_FY2019_asof_260930.csv\necho_exporter.zip|Sun, 20 Dec 2026 17:39:07 GMT\npublic_150k_plus_240930.csv|Fri, 26 Jun 2026 21:39:45 GMT\n2026-12-16.0|release/2026-12-16.0\nstates|2026-12-28"
+ "sig": "F_SCH_H_2025_Latest.zip|Tue, 01 Dec 2026 13:31:55 GMT\nF_5500_SF_2025_Latest.zip|Tue, 01 Dec 2026 13:23:19 GMT\nF_5500_2025_Latest.zip|Tue, 01 Dec 2026 13:16:54 GMT\nF_SCH_H_2024_Latest.zip|Tue, 01 Dec 2026 13:31:52 GMT\nF_5500_SF_2024_Latest.zip|Tue, 01 Dec 2026 13:22:50 GMT\nF_5500_2024_Latest.zip|Tue, 01 Dec 2026 13:16:49 GMT\nF_SCH_H_2023_Latest.zip|Tue, 01 Dec 2026 13:31:48 GMT\nF_5500_SF_2023_Latest.zip|Tue, 01 Dec 2026 13:22:20 GMT\nF_5500_2023_Latest.zip|Tue, 01 Dec 2026 13:16:42 GMT\nFOIA_7a_FY2020_Present_asof_260930.csv|FOIA_7a_FY2020_Present_asof_260930.csv\nFOIA_504_FY2010_Present_asof_260930.csv|FOIA_504_FY2010_Present_asof_260930.csv\nFOIA_7a_FY2010_FY2019_asof_260930.csv|FOIA_7a_FY2010_FY2019_asof_260930.csv\necho_exporter.zip|Sun, 20 Dec 2026 17:39:07 GMT\npublic_150k_plus_240930.csv|Fri, 26 Jun 2026 21:39:45 GMT\n2026-12-16.0|release/2026-12-16.0\nstates|2026-12-29"
 }
