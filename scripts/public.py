@@ -207,7 +207,7 @@ def value(o,mc,price,sh,fin,cur,ok=False):
         r=mc/fl[0];age=(TODAY-D(fl[1])).days
         good=age>1100 or (.05<=r<=40 if age>500 else .3<=r<=15)
         # founders can hold nearly everything, and some floats are typed in thousands or millions
-        if not good and ok and (15<r<=40 or (rev>0 and mc<40*rev and any(.3<=r/k<=15 for k in(1e3,1e6)))):good=True
+        if not good and ok and (15<r<=40 or (rev>0 and mc<40*rev and any(.3<=r/k<=15 for k in(1e3,1e6,1e-3)))):good=True
         if not good:o['odd']=1;o['dbg']=[mc,fl,rev,sh,pr,ok];return o
     o.update(mc=R(mc),pr=pr,pd=pd,sh=sh[0],sd=sh[1])
     if fin or cur!='USD' or 'bal' not in o or o.get('cash') is None:return o
@@ -223,18 +223,17 @@ def value(o,mc,price,sh,fin,cur,ok=False):
 def cover(url,own=0):
     """share counts by class from a report's cover page: [(ticker or '', shares)]"""
     h=get(url,tries=2).decode('utf8','replace');rows=[[re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',x)).replace('&#160;',' ').strip() for x in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>',r,re.S)] for r in re.findall(r'<tr[^>]*>(.*?)</tr>',h,re.S)]
-    N=[];tk='';who=0
+    # a cover is split into sections; each has its own ticker, count and (in joint reports) company number
+    S=[{'n':[],'t':'','c':0}]
     for r in rows:
         if not r:continue
         k=r[0].lower();v=[x for x in r[1:] if x]
-        if '[member]' in k or (len(v)==0 and 'line items' not in k):tk='';who=0
-        if k.startswith('trading symbol') and v:tk=v[0].upper()
-        if k.startswith('entity central index key') and v and v[0].isdigit():who=int(v[0])
-        # joint reports also list the subsidiaries' own shares; skip those
-        if k.startswith('entity common stock, shares outstanding') and who in(0,own):
-            for x in v:
-                m=re.fullmatch(r'[\d,]+',x)
-                if m:N.append([tk,int(x.replace(',',''))])
+        if '[member]' in k or (not v and 'line items' not in k and 'definition' not in k):S.append({'n':[],'t':'','c':0})
+        elif k.startswith('trading symbol') and v:S[-1]['t']=S[-1]['t'] or v[0].upper()
+        elif k.startswith('entity central index key') and v and v[0].isdigit():S[-1]['c']=int(v[0])
+        elif re.match(r'entity common (stock,? )?shares,? outstanding',k):S[-1]['n']+=[int(x.replace(',','')) for x in v if re.fullmatch(r'[\d,]+',x)]
+    joint=len({x['c'] for x in S if x['c']})>1
+    N=[[x['t'],n] for x in S for n in x['n'] if n and x['c'] in((own,) if joint else (0,own))]
     return N
 def init(p):
     global ZF;ZF=zipfile.ZipFile(p)
@@ -312,11 +311,11 @@ def main():
             for t,n in r:
                 x=price(t.replace('.','-').replace(' ','-')) if t else c['p']
                 # one Berkshire A share converts into 1,500 B shares
-                if t in('BRK.A','BRK-A','BRKA'):x=(1500*c['p'][0],)
+                if k==1067983 and n<5e6:x=(1500*c['p'][0],)
                 if not x:mc=0;break
                 mc+=n*x[0];top+=n
             if not mc:continue
-            c['o']['cls']=len(r);value(c['o'],mc,c['p'],(top,q[1]),c['fin'],c['o'].get('cur','USD'));got+=c['o'].get('mc') is not None
+            c['o']['cls']=len(r);value(c['o'],mc,c['p'],(top,q[1]),c['fin'],c['o'].get('cur','USD'),True);got+=c['o'].get('mc') is not None
     for k,c,q in need:
         if c['o'].get('mc') is None and (c['o'].get('rev') or 0)>1e9:
             try:

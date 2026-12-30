@@ -6,6 +6,7 @@ W='AAPL XOM JNJ GE DE TJX KLAC CRWD NKE SHW WELL PSA VICI V BRK-B C NEE PLD FISV
 B={r[1]:r for r in L}
 for t in W:
     if t in B:T('|'.join(B[t]),{k:d[B[t][0]].get(k) for k in('src','imp','ebe','cls','debt','nodebt') if d[B[t][0]].get(k) is not None})
+T('KNOWN',[(r[1],r[13],r[15]) for r in L if r[1] in ('DUK','AEP','EXC','FE','SRE','SO','EME','FIX','LMB','TTMI','ONTO','GOOGL','UI','DTE','CNP')])
 for i,n in enumerate(['rev','ebitda','mc','x']):T(n,K.Counter(r[19][i] for r in L).most_common())
 big=[r for r in L if r[13] and float(r[13])>1e4]
 for i,n in enumerate(['rev','ebitda']):T('BIG',n,[(r[1],r[19][i]) for r in big if r[19][i] in 'NT'][:60])
