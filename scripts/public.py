@@ -185,6 +185,9 @@ def pack(t):
 PEER={'11':'0[1-9]','211':'13[12]','212':'1[024]','213':'138','2211':'49[139]','2212':'492','2213':'49[45]','221':'49[1-6]','236':'15','237':'16','238':'17','23':'1[567]','311':'20[0-79]','312':'208|21','313':'22','314':'22','315':'23','316':'31','31':'2[0-3]|31','321':'24','322':'26','323':'27[5-9]','324':'29','325':'28','326':'30','327':'32','331':'33','332':'34','333':'35[0-689]','334':'357|36[67]|38[0-37]','335':'36[0-59]','336':'37','337':'25','3391':'384','339':'39|384','33':'3[3-9]','32':'2[4-9]|3[02]','423':'50','424':'51','42':'5[01]','441':'55','444':'52','445':'54','446':'591','456':'591','448':'56','458':'56','44':'5[2-9]','45':'5[2-9]','484':'42','481':'45','483':'44','488':'47','48':'4[0-7]','49':'4[0-7]','5132':'7372','5112':'7372','512':'78','517':'48[1-29]','515':'48[34]','516':'48[34]','518':'737','51':'27[1-4]|48|737|78','531':'65|6798','532':'735|751','53':'65|735|751','5413':'871','5415':'737','5416':'874','5417':'873','5418':'731','541':'87|73[17]','5613':'736','5617':'734','5616':'738','561':'73[2468]','562':'495','56':'73[2468]|495','61':'82','621':'80[01789]','622':'806','623':'805','62':'80|83','71':'79','721':'70','722':'58','72':'70|58','8111':'75','811':'75|76','812':'72','81':'7[256]'}
 NOTE={'1.01':'Signed a major agreement','1.02':'Ended a major agreement','1.03':'Bankruptcy or receivership','2.01':'Completed a purchase or sale','2.05':'Costs of closing or cutting operations','2.06':'Wrote down assets','3.01':'Warned about its stock listing','4.01':'Changed auditors','4.02':'Said past financials can’t be relied on','5.01':'Change of control','2.02':'Results','5.02':'Change in directors or top managers','5.07':'Shareholder vote'}
 US=set('AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY PR GU VI'.split())
+def nice(s):
+    s=re.sub(r'\s*/[A-Z]{2,4}/?$','',s)
+    return re.sub(r'\b(Llc|Lp|Plc|Usa|Us|Nv|Sa|Ag|Ii|Iii|Iv)\b',lambda m:m[0].upper(),s.title().replace("'S","'s")) if s==s.upper() else s
 def main():
     J=json.loads(get(SEC+'/files/company_tickers_exchange.json'));fi={k:i for i,k in enumerate(J['fields'])};C={}
     for r in J['data']:C.setdefault(r[fi['cik']],{'n':r[fi['name']],'t':[],'x':r[fi['exchange']] or ''})['t'].append(r[fi['ticker']])
@@ -251,7 +254,7 @@ def main():
         L=[(cik,c['o']) for cik,c in C.items() if re.match(rx,c['sic']) and not c['fin'] and c['o'].get('x') and c['o'].get('rev',0)>5e6]
         if len(L)<5:continue
         xs=sorted(o['x'] for _,o in L);m=[o['mg'] for _,o in L if o.get('mg') is not None];g=[o['gr'] for _,o in L if o.get('gr') is not None];L.sort(key=lambda q:q[1]['rev'])
-        Q[k]=[len(L),round(ST.median(xs),1),round(xs[len(xs)//4],1),round(xs[len(xs)*3//4],1),round(ST.median(m),1) if m else None,round(ST.median(g),1) if g else None,[[C[i]['t'][0],cl(C[i]['n']),num(o['rev']),o['x']] for i,o in L[:5]]]
+        Q[k]=[len(L),round(ST.median(xs),1),round(xs[len(xs)//4],1),round(xs[len(xs)*3//4],1),round(ST.median(m),1) if m else None,round(ST.median(g),1) if g else None,[[C[i]['t'][0],nice(cl(C[i]['n'])),num(o['rev']),o['x']] for i,o in L[:5]]]
     pd=max((c['o'].get('pd','') for c in C.values()),default='');meta={**stat,'built':TODAY.isoformat(),'price':pd,'filed':max((q[1] for c in C.values() for q in c['f']),default='')}
     open(OUT+'/list.js','w').write(pack('\n'.join(rows)))
     for i,b in enumerate(B):open(f'{OUT}/{i}.js','w').write(pack('\n'.join(b)))
