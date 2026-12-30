@@ -8,8 +8,8 @@ OUT=sys.argv[1];ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEC=os.environ.get('SEC','https://www.sec.gov');TODAY=dt.date.fromisoformat(os.environ.get('NOW','')[:10] or dt.date.today().isoformat())
 # the SEC asks automated tools to say who they are, so this uses the contact address shown on the site
 UA={'User-Agent':'BuyWorthy company finder '+re.search(r'mailto:([^"?]+)',open(ROOT+'/site/index.html').read()).group(1)}
-def get(u,f=None):
-    for i in range(5):
+def get(u,f=None,tries=5):
+    for i in range(tries):
         try:
             with urllib.request.urlopen(urllib.request.Request(u,headers=UA),timeout=300) as r:
                 if not f:return r.read()
@@ -17,6 +17,7 @@ def get(u,f=None):
                     while b:=r.read(1<<22):o.write(b)
                 return f
         except Exception as e:err=e;time.sleep(float(os.environ.get('WAIT_S',15))*(i+1))
+    if tries<5:raise OSError(str(err))
     raise SystemExit(f'SEC file failed: {u} {err}')
 D=lambda s:dt.date.fromisoformat(s)
 R=lambda x:None if x is None else float('%.4g'%x)
@@ -68,8 +69,12 @@ def inst(F,tags,cur,at=None,back=6):
         if L:
             x=max(L,key=lambda x:(x['end'],x['filed']));return x['val'],x['end']
     return None
-REV=['Revenues','RevenueFromContractWithCustomerExcludingAssessedTax','RevenueFromContractWithCustomerIncludingAssessedTax','RevenuesNetOfInterestExpense','SalesRevenueNet','RealEstateRevenueNet','OperatingLeasesIncomeStatementLeaseRevenue']
-DA=['DepreciationDepletionAndAmortization','DepreciationAmortizationAndAccretionNet','DepreciationAndAmortization','OtherDepreciationAndAmortization']
+REV=['Revenues','RevenueFromContractWithCustomerExcludingAssessedTax','RevenueFromContractWithCustomerIncludingAssessedTax','RegulatedAndUnregulatedOperatingRevenue','RevenuesNetOfInterestExpense','SalesRevenueNet','RealEstateRevenueNet','HealthCareOrganizationRevenue','OilAndGasRevenue','ElectricUtilityRevenue','GrossInvestmentIncomeOperating','InterestAndDividendIncomeOperating','InterestIncomeOperating','OperatingLeasesIncomeStatementLeaseRevenue']
+INT=['InterestExpense','InterestExpenseNonoperating','InterestExpenseDebt','InterestAndDebtExpense','InterestExpenseBorrowings','InterestExpenseOperating']
+PRE=['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest','IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments']
+# a company that moved under a new parent files under a new number; its older years sit under the old one
+PRIOR={2115436:34088}
+DA=['DepreciationDepletionAndAmortization','DepreciationAmortizationAndAccretionNet','DepreciationAndAmortization','UtilitiesOperatingExpenseDepreciationAndAmortization','OtherDepreciationAndAmortization','CostDepreciationAmortizationAndDepletion']
 FYE=None
 def facts(a):
     global FYE
@@ -77,6 +82,14 @@ def facts(a):
     try:
         with ZF.open(f'CIK{cik:010d}.json') as f:J=loads(f.read())
     except KeyError:return cik,None
+    if cik in PRIOR:
+        try:
+            with ZF.open(f'CIK{PRIOR[cik]:010d}.json') as f:old=loads(f.read())['facts']
+            for g,V in old.items():
+                for t,v in V.items():
+                    q=J['facts'].setdefault(g,{}).setdefault(t,{'units':{}})['units']
+                    for u,L in v['units'].items():q[u]=L+q.get(u,[])
+        except KeyError:pass
     try:return cik,work(J.get('facts') or {},fin,foreign,price)
     except Exception as e:return cik,{'err':repr(e)[:200]}
 def work(X,fin,foreign,price):
@@ -93,33 +106,53 @@ def work(X,fin,foreign,price):
         return [t for t in tags if w[t] and w[t]==m]+[t for t in tags if w[t] and w[t]!=m]
     s_rev=series(F,lead(rt),cur,() if ifrs else REV[:2])
     if fin and not ifrs:
-        a=series(F,['InterestAndDividendIncomeOperating'],cur);b=series(F,['NoninterestIncome'],cur)
-        # banks tag only part of their income as revenue; interest plus fee income is the whole
-        both={k:v+b[k] for k,v in a.items() if k in b}
-        if any(s_rev.get(k,0)<.6*v for k,v in both.items() if (TODAY-D(k[1])).days<800):s_rev=both
+        a=series(F,['InterestIncomeExpenseNet'],cur);b=series(F,['NoninterestIncome'],cur);both={k:v+b[k] for k,v in a.items() if k in b}
+        if any((TODAY-D(k[1])).days<500 for k in both) and years(both):s_rev=both
     s_ni=series(F,lead(['ProfitLossAttributableToOwnersOfParent','ProfitLoss'] if ifrs else ['NetIncomeLoss','ProfitLoss','NetIncomeLossAvailableToCommonStockholdersBasic']),cur)
     s_cf=series(F,['CashFlowsFromUsedInOperatingActivities'] if ifrs else ['NetCashProvidedByUsedInOperatingActivities','NetCashProvidedByUsedInOperatingActivitiesContinuingOperations'],cur)
-    s_op=series(F,lead(['ProfitLossFromOperatingActivities'] if ifrs else ['OperatingIncomeLoss']),cur);src='op'
-    if not s_op and not ifrs:
-        p=series(F,lead(['IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest','IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments']),cur);i=series(F,['InterestExpense','InterestExpenseNonoperating','InterestExpenseDebt'],cur)
-        s_op={k:v+i[k] for k,v in p.items() if k in i};src='pre'
+    ops=[(series(F,lead(['ProfitLossFromOperatingActivities'] if ifrs else ['OperatingIncomeLoss']),cur),'op')]
+    if not ifrs:
+        # no operating profit reported: pre-tax profit with interest added back
+        p=series(F,lead(PRE),cur);i=series(F,INT,cur);net=series(F,['InterestIncomeExpenseNonoperatingNet','InterestIncomeExpenseNet'],cur);paid=series(F,['InterestPaidNet','InterestPaid'],cur)
+        rec=max((k[1] for k in p),default='');any_i=any(k[1]>=rec[:4] for S in(i,net,paid) for k in S) if rec else False;Q={}
+        for k,v in p.items():
+            if k in i:Q[k]=v+i[k]
+            elif k in net:Q[k]=v-net[k]
+            elif k in paid:Q[k]=v+paid[k]
+            elif not any_i:Q[k]=v
+        ops.append((Q,'pre' if any_i else 'prex'))
     s_da=series(F,['DepreciationAndAmortisationExpense','AdjustmentsForDepreciationAndAmortisationExpense'] if ifrs else lead(DA),cur)
     if not ifrs:
         dep=series(F,['Depreciation'],cur);am=series(F,['AmortizationOfIntangibleAssets'],cur)
         for k,v in dep.items():s_da.setdefault(k,v+am.get(k,0))
     lim=760 if foreign else 500;old=lambda e:(TODAY-D(e)).days>lim
-    rev,ni,op,da=map(ttm,(s_rev,s_ni,s_op,s_da))
-    rev,ni,op,da=[q if q and not old(q['e']) else None for q in (rev,ni,op,da)]
+    rev,ni,da=[q if q and not old(q['e']) else None for q in map(ttm,(s_rev,s_ni,s_da))];s_op={}
     if rev and rev['v']>=0:o['rev'],o['end']=R(rev['v']),rev['e']
     if ni:o['ni']=R(ni['v']);o.setdefault('end',ni['e'])
     eb=None
-    if op and da and not fin:
-        if op['e']==da['e']:eb=(op['v']+da['v'],op['e'],rev and rev['e']==op['e'] and rev['v'])
-        elif op['fy'][1]==da['fy'][1]:eb=(op['fy'][0]+da['fy'][0],op['fy'][1],rev and rev['fy'][1]==op['fy'][1] and rev['fy'][0])
-        if eb and not(rev and rev['v'] and abs(eb[0])>30*rev['v']):
-            o['ebitda'],o['ebe'],o['src']=R(eb[0]),eb[1],src
-            if eb[2] and eb[2]>0 and eb[0]<eb[2]:o['mg']=round(100*eb[0]/eb[2],1)
+    for S,src in ops:
+        op=ttm(S)
+        if not op or old(op['e']) or not da or fin:continue
+        q=None
+        if op['e']==da['e']:q=(op['v']+da['v'],op['e'],rev and rev['e']==op['e'] and rev['v'])
+        elif op['fy'][1]==da['fy'][1] and not old(op['fy'][1]):q=(op['fy'][0]+da['fy'][0],op['fy'][1],rev and rev['fy'][1]==op['fy'][1] and rev['fy'][0])
+        if q and rev and rev['v'] and abs(q[0])>30*rev['v']:q=None
+        if q and (not eb or q[1]>eb[1]):eb=(*q,src);s_op=S
+    if eb:
+        o['ebitda'],o['ebe'],o['src']=R(eb[0]),eb[1],eb[3]
+        if eb[2] and eb[2]>0 and eb[0]<eb[2]:o['mg']=round(100*eb[0]/eb[2],1)
+        if not ifrs:
+            # one-time write-downs big enough to distort the year
+            w=0
+            for t in(['GoodwillImpairmentLoss','GoodwillAndIntangibleAssetImpairment','AssetImpairmentCharges','ImpairmentOfIntangibleAssetsExcludingGoodwill','ImpairmentOfLongLivedAssetsHeldForUse'],['ResearchAndDevelopmentAssetAcquiredOtherThanThroughBusinessCombinationWrittenOff','ResearchAndDevelopmentInProcess']):
+                b=0
+                for x in t:
+                    S=series(F,[x],cur);q=ttm(S)
+                    v=q['v'] if q and q['e']==eb[1] else max((v for (a,z),v in S.items() if z==eb[1]),default=0);b=max(b,v)
+                w+=b
+            if w>1e6 and w>.25*abs(eb[0]):o['imp']=R(w)
     Yr,Yo,Yd,Yn,Yc=map(years,(s_rev,s_op,s_da,s_ni,s_cf));H=[]
+    if fin:Yo={}
     for e in sorted(set(Yr)|set(Yn),reverse=True)[:5]:
         H.append([e,R(Yr[e][1]) if e in Yr else None,R(Yo[e][1]+Yd[e][1]) if e in Yo and e in Yd and not fin else None,R(Yn[e][1]) if e in Yn else None,R(Yc[e][1]) if e in Yc else None])
     o['h']=H
@@ -152,31 +185,54 @@ def work(X,fin,foreign,price):
     fl=inst(DEI,['EntityPublicFloat'],'USD')
     if fl and fl[0]>0 and not old(fl[1]):o['flt'],o['fld']=R(fl[0]),fl[1]
     o['bal']=B;o['cash']=R(cash);o['debt']=R(debt)
-    if foreign or cur!='USD' or not price:return o
-    # market value: newest share count times the newest published closing price
-    L=[]
-    q=inst(DEI,['EntityCommonStockSharesOutstanding'],'shares')
-    if q:L.append(q)
-    w=[(x['end'],x['filed'],x['val']) for x in ((G.get('WeightedAverageNumberOfSharesOutstandingBasic') or {}).get('units') or {}).get('shares',[])]
-    q=inst(G,['CommonStockSharesOutstanding'],'shares')
-    if q:L.append(q)
-    if w:m=max(w);L.append((m[2],m[0]))
-    L=[x for x in L if x[0]>0 and (TODAY-D(x[1])).days<=215]
-    if not L:return o
-    sh,sd=L[0];pr,pd,hop=price
-    if hop and hop>=sd:o['split']=1;return o
-    mc=sh*pr;fl=inst(DEI,['EntityPublicFloat'],'USD')
-    if (o.get('rev') or 0)>1e8 and mc>150*o['rev']:o['odd']=1;return o
-    if fl and fl[0]>0 and not (.3<=mc/fl[0]<=15 if not old(fl[1]) else (TODAY-D(fl[1])).days>1100 or .05<=mc/fl[0]<=40):o['odd']=1;return o
-    o.update(mc=R(mc),pr=pr,pd=pd,sh=sh,sd=sd)
-    if fin or cash is None:return o
+    canada=foreign=='40-F'
+    if foreign and not canada:return o
+    o['_v']=[bal('MinorityInterest') or 0,bal('PreferredStockValue') or 0,(lambda i:i['v'] if i and not old(i['e']) else 0)(ttm(series(F,INT+['InterestPaidNet'],cur)))] if not ifrs else [0,0,0]
+    if not price:return o
+    L=[];w=[(x['end'],x['filed'],x['val']) for x in ((G.get('WeightedAverageNumberOfSharesOutstandingBasic') or {}).get('units') or {}).get('shares',[])]
+    for q in(inst(DEI,['EntityCommonStockSharesOutstanding'],'shares'),inst(G,['CommonStockSharesOutstanding'],'shares'),(max(w)[2],max(w)[0]) if w else None):
+        if q and q[0]>0 and (TODAY-D(q[1])).days<=(500 if canada else 215):L.append(q)
+    fl=inst(DEI,['EntityPublicFloat'],'USD');o['_f']=[fl[0],fl[1]] if fl and fl[0]>0 else None
+    if not L:o['_ns']=1;return o
+    # if the count and the year's average agree, the count is sound
+    ok=bool(w) and .5<=L[0][0]/max(1,max(w)[2])<=2
+    return value(o,L[0][0]*price[0],price,L[0],fin,cur,ok)
+def value(o,mc,price,sh,fin,cur,ok=False):
+    pr,pd,hop=price;fl=o.get('_f');rev=o.get('rev') or 0
+    if hop and hop>=sh[1]:o['split']=1;return o
+    if rev>1e8 and cur=='USD' and mc>150*rev:o['odd']=1;return o
+    if fl:
+        r=mc/fl[0];age=(TODAY-D(fl[1])).days
+        good=age>1100 or (.05<=r<=40 if age>500 else .3<=r<=15)
+        # founders can hold nearly everything, and some floats are typed in thousands or millions
+        if not good and ok and (15<r<=40 or (rev>0 and mc<40*rev and any(.3<=r/k<=15 for k in(1e3,1e6)))):good=True
+        if not good:o['odd']=1;return o
+    o.update(mc=R(mc),pr=pr,pd=pd,sh=sh[0],sd=sh[1])
+    if fin or cur!='USD' or 'bal' not in o or o.get('cash') is None:return o
+    mi,pref,i=o['_v'];debt=o.get('debt')
     if debt is None:
-        i=ttm(series(F,['InterestExpense','InterestExpenseNonoperating','InterestExpenseDebt','InterestPaidNet'],cur))
-        if i and not old(i['e']) and i['v']>.01*mc:o['nodebt']=2;return o
+        if i>.01*mc:o['nodebt']=2;return o
         o['nodebt']=1
-    ev=mc+(debt or 0)-cash+(bal('MinorityInterest') or 0)+(bal('PreferredStockValue') or 0);o['ev']=R(ev)
-    if ev>0 and o.get('ebitda',0)>0 and ev/o['ebitda']<150:o['x']=round(ev/o['ebitda'],1)
+    ev=mc+(debt or 0)-o['cash']+mi+pref;o['ev']=R(ev)
+    if ev>0 and (o.get('ebitda') or 0)>0:
+        if ev/o['ebitda']<150:o['x']=round(ev/o['ebitda'],1)
+        else:o['hi']=1
     return o
+def cover(url):
+    """share counts by class from a report's cover page: [(ticker or '', shares)]"""
+    h=get(url,tries=2).decode('utf8','replace');rows=[[re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',x)).replace('&#160;',' ').strip() for x in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>',r,re.S)] for r in re.findall(r'<tr[^>]*>(.*?)</tr>',h,re.S)]
+    N=[];tk='';shell=False
+    for r in rows:
+        if not r:continue
+        k=r[0].lower();v=[x for x in r[1:] if x]
+        if '[member]' in k or (len(v)==0 and 'line items' not in k):tk=''
+        if k.startswith('trading symbol') and v:tk=v[0].upper()
+        if k.startswith('entity shell company') and v:shell=v[0].lower()=='true'
+        if k.startswith('entity common stock, shares outstanding'):
+            for x in v:
+                m=re.fullmatch(r'[\d,]+',x)
+                if m:N.append([tk,int(x.replace(',',''))])
+    return N,shell
 def init(p):
     global ZF;ZF=zipfile.ZipFile(p)
 def pack(t):
@@ -230,28 +286,56 @@ def main():
         # funds and trusts that file no company reports are left out
         rep=max((K.get(t,'') for t in('10-K','10-Q','20-F','40-F','10-KT','10-Q/A','10-K/A','6-K')),default='')
         if not rep or (TODAY-D(rep)).days>550 or re.search(r'\b(ETF|ETN|ETP)\b',c['n']) or (c['sic']=='6221' and re.search(r'\b(Trust|Fund)\b',c['n'],re.I)):del C[cik];continue
-        c['for']=max(K.get('20-F',''),K.get('40-F',''))>max(K.get('10-K',''),K.get('10-Q',''))
-        sic=int(c['sic'] or 0);c['fin']=6000<=sic<=6499 or sic in(6770,6189,6221);jobs.append((cik,c['fin'],c['for'],price(c['t'][0]),s.get('fiscalYearEnd')))
+        c['for']=('40-F' if K.get('40-F','')>K.get('20-F','') else '20-F') if max(K.get('20-F',''),K.get('40-F',''))>max(K.get('10-K',''),K.get('10-Q','')) else ''
+        sic=int(c['sic'] or 0);c['fin']=6000<=sic<=6499 or sic in(6770,6189,6221);c['p']=price(c['t'][0]);jobs.append((cik,c['fin'],c['for'],c['p'],s.get('fiscalYearEnd')))
     z.close();os.remove(TMP+'/s.zip');print('REPORTING',len(C))
     p=get(SEC+'/Archives/edgar/daily-index/xbrl/companyfacts.zip',TMP+'/f.zip');bad=0
     with MP.Pool(os.cpu_count() or 2,init,(p,)) as pool:
         for cik,o in pool.imap_unordered(facts,jobs,chunksize=8):
             if o and o.get('err'):bad+=1;print('ERR',cik,o['err']) if bad<6 else None;o=None
             C[cik]['o']=o or {}
-    os.remove(p);cl=lambda x:'' if x is None else re.sub(r'[|\n\r\t]+',' ',str(x)).strip()
+    os.remove(p)
+    # several share classes: the counts are only on the report's cover page
+    need=[(k,c,q) for k,c in C.items() if c['o'].get('_ns') and c['p'] for q in [next((x for x in sorted(c['f'],key=lambda x:x[1],reverse=True) if x[0] in('10-Q','10-K')),None)] if q]
+    def look(a):
+        k,c,q=a;time.sleep(.35)
+        try:return k,c,q,cover(f'{SEC}/Archives/edgar/data/{k}/{q[2]}/R1.htm')
+        except Exception as e:return k,c,q,None
+    import concurrent.futures as CF;got=0
+    with CF.ThreadPoolExecutor(4) as ex:
+        for k,c,q,r in ex.map(look,need):
+            if not r or not r[0]:continue
+            mc=0;top=0
+            for t,n in r[0]:
+                x=price(t.replace('.','-')) if t else None;mc+=n*(x or c['p'])[0];top+=n
+            c['o']['cls']=len(r[0]);value(c['o'],mc,c['p'],(top,q[1]),c['fin'],c['o'].get('cur','USD'));got+=c['o'].get('mc') is not None
+    print('COVERS',len(need),'filled',got)
+    # a shell exists to buy another company and has no business of its own yet
+    for c in C.values():
+        o=c['o'];small=(o.get('rev') or 0)<1e6;c['shell']=small and (c['sic']=='6770' or bool(re.search(r'\bAcquisitions? (Corp|Co|Company|Inc|Ltd|Limited|Holdings|[IVX]+)\b',c['n'],re.I)) and not c['for'])
+        why=lambda *a:next((k for q,k in a if q),'N');none=not o.get('cur') or not (o.get('h') or o.get('ni') is not None)
+        bio=c['sic'] in('2833','2834','2835','2836','8731')
+        w=['']*4
+        if o.get('rev') is None:w[0]=why((c['shell'],'S'),(none and c['for'],'F'),(none,'N'),(bio,'D'),(c['for'],'F'),(True,'T'))
+        if o.get('ebitda') is None:w[1]=why((c['shell'],'S'),(c['fin'],'B'),(none and not c['for'],'N'),(c['for'],'F'),(True,'T'))
+        if o.get('mc') is None:w[2]=why((c['for']=='20-F','A'),(o.get('split'),'J'),(o.get('odd'),'O'),(not c['p'],'P'),(True,'C'))
+        if o.get('x') is None:w[3]=why((c['shell'],'S'),(c['fin'],'B'),(o.get('ebitda') is not None and o['ebitda']<=0,'L'),(o.get('hi'),'H'),(o.get('ebitda') is None,w[1]),(o.get('mc') is None,w[2]),((o.get('ev') or 1)<=0,'K'),(True,'E'))
+        c['w']=''.join(x or '-' for x in w)
+        for k in('_v','_f','_ns'):o.pop(k,None)
+    cl=lambda x:'' if x is None else re.sub(r'[|\n\r\t]+',' ',str(x)).strip()
     num=lambda x:'' if x is None else '%g'%(float('%.4g'%(x/1e6)))
     N=os.environ.get('PUB_SHARDS');SH=int(N or 60);B=[[] for _ in range(SH)];rows=[];S={}
     for cik,c in sorted(C.items(),key=lambda q:-(q[1]['o'].get('mc') or 0)):
         o=c['o'];S[c['sic']]=c['sd']
-        rows.append('|'.join(map(cl,[cik,c['t'][0],c['n'],c['x'],c['sic'],c['st'] if c['st'] in US else '',c['city'],o.get('cur',''),o.get('end',''),num(o.get('rev')),num(o.get('ebitda')),o.get('mg',''),num(o.get('ni')),num(o.get('mc')),num(o.get('ev')),o.get('x',''),o.get('gr',''),o.get('emp',''),'' if c['st'] in US else c['pl']])))
-        B[cik%SH].append(str(cik)+'\t'+json.dumps({'t':c['t'][:6],'pl':c['pl'],'ph':c['ph'],'web':c['web'],'inc':c['inc'],'fin':int(c['fin']),'for':int(c['for']),'f':c['f'],'fl':c['fl'],**{k:v for k,v in o.items() if k not in('cur','rev','ebitda','mg','ni','mc','ev','x','gr','emp') and v is not None}},separators=(',',':'),ensure_ascii=False))
-    n=lambda k:sum(1 for c in C.values() if c['o'].get(k) is not None);stat={'n':len(C),'rev':n('rev'),'ebitda':n('ebitda'),'mc':n('mc'),'ev':n('ev'),'x':n('x')}
+        rows.append('|'.join(map(cl,[cik,c['t'][0],c['n'],c['x'],c['sic'],c['st'] if c['st'] in US else '',c['city'],o.get('cur',''),o.get('end',''),num(o.get('rev')),num(o.get('ebitda')),o.get('mg',''),num(o.get('ni')),num(o.get('mc')),num(o.get('ev')),o.get('x',''),o.get('gr',''),o.get('emp',''),'' if c['st'] in US else c['pl'],c['w'],'S' if c['shell'] else ''])))
+        B[cik%SH].append(str(cik)+'\t'+json.dumps({'t':c['t'][:6],'pl':c['pl'],'ph':c['ph'],'web':c['web'],'inc':c['inc'],'fin':int(c['fin']),'for':c['for'],'f':c['f'],'fl':c['fl'],**{k:v for k,v in o.items() if k not in('cur','rev','ebitda','mg','ni','mc','ev','x','gr','emp') and v is not None}},separators=(',',':'),ensure_ascii=False))
+    n=lambda k:sum(1 for c in C.values() if c['o'].get(k) is not None);stat={'n':len(C),'shell':sum(c['shell'] for c in C.values()),'rev':n('rev'),'ebitda':n('ebitda'),'mc':n('mc'),'ev':n('ev'),'x':n('x')}
     print('PUBLIC',stat,'errors',bad)
     if os.environ.get('SEC') is None and (len(C)<4000 or stat['rev']<2500 or stat['mc']<2000 or bad>200):raise SystemExit('Too few public companies came through. The old data stays.')
     # what public companies in each small-company industry look like
     Q={}
     for k,rx in PEER.items():
-        L=[(cik,c['o']) for cik,c in C.items() if re.match(rx,c['sic']) and not c['fin'] and c['o'].get('x') and c['o'].get('rev',0)>5e6]
+        L=[(cik,c['o']) for cik,c in C.items() if re.match(rx,c['sic']) and not c['fin'] and not c['o'].get('imp') and c['o'].get('x') and c['o'].get('rev',0)>5e6]
         if len(L)<5:continue
         xs=sorted(o['x'] for _,o in L);m=[o['mg'] for _,o in L if o.get('mg') is not None];g=[o['gr'] for _,o in L if o.get('gr') is not None];L.sort(key=lambda q:q[1]['rev'])
         Q[k]=[len(L),round(ST.median(xs),1),round(xs[len(xs)//4],1),round(xs[len(xs)*3//4],1),round(ST.median(m),1) if m else None,round(ST.median(g),1) if g else None,[[C[i]['t'][0],nice(cl(C[i]['n'])),num(o['rev']),o['x']] for i,o in L[:5]]]

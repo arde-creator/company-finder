@@ -1,25 +1,19 @@
-import zlib,base64,json,glob,collections as K
+import zlib,base64,json,glob,collections as K,os
 un=lambda f:zlib.decompress(base64.b64decode(open(f).read()[15:-1]),-15).decode()
-L=[l.split('|') for l in un('/tmp/pub/list.js').split('\n')]
+L=[l.split('|') for l in un('/tmp/pub/list.js').split('\n')];T=lambda *a:print('T',*a)
 d={l.split('\t')[0]:json.loads(l.split('\t')[1]) for f in glob.glob('/tmp/pub/[0-9]*.js') for l in un(f).split('\n') if l}
-T=lambda *a:print('T',*a)
-R,E,V,X=[K.Counter() for _ in range(4)];ex=K.defaultdict(list)
-def add(C,n,k,r):
-    C[k]+=1
-    if len(ex[n+k])<7:ex[n+k].append(r[1])
-for r in L:
-    o=d[r[0]];h=o.get('h') or [];bank=o['fin'];f=o['for'];spac=r[4]=='6770'
-    grp='foreign' if f else 'blank-check shell' if spac else 'bank/insurer/fund' if bank else None
-    if not r[9]:
-        add(R,'R ',grp or ('no figures in SEC data at all' if not r[7] or (not h and not r[12]) else 'drug/biotech, no sales tagged' if r[4] in('2834','2835','2836','8731') else 'other, results but no revenue tag'),r)
-    if not r[10]:
-        add(E,'E ',grp or ('no figures at all' if not r[7] or (not h and not r[12]) else 'drug/biotech' if r[4] in('2834','2835','2836','8731') else 'real estate trust' if r[4]=='6798' else 'other: operating profit or depreciation not tagged/mismatched'),r)
-    if not r[13]:
-        add(V,'V ','foreign' if f else 'recent split/price jump' if o.get('split') else 'failed sanity check' if o.get('odd') else 'OTC, no price or shares' if r[3]=='OTC' else 'listed, no price or share count',r)
-    if not r[15]:
-        add(X,'X ','loss (EBITDA zero or below)' if r[10] and float(r[10])<=0 else 'bank etc' if bank else 'no EBITDA' if not r[10] else 'no market value' if not r[13] else 'no EV' if not r[14] else 'EV below zero' if float(r[14])<=0 else 'over 150x',r)
-T('total',len(L),'rev blank',sum(R.values()),'ebitda blank',sum(E.values()),'mv blank',sum(V.values()),'x blank',sum(X.values()))
-for n,C in(('R ',R),('E ',E),('V ',V),('X ',X)):
-    for k,v in C.most_common():T(n,k,v,ex[n+k])
-q=[r for r in L if r[13] and float(r[13])>1e4 and not d[r[0]]['for']]
-T('large >$10B US-filers',len(q),'no rev',[r[1] for r in q if not r[9]][:40],'no ebitda nonbank',len([r for r in q if not r[10] and not d[r[0]]['fin']]),[r[1] for r in q if not r[10] and not d[r[0]]['fin']][:50])
+W='AAPL XOM JNJ GE DE TJX KLAC CRWD NKE SHW WELL PSA VICI V BRK-B C NEE PLD FISV GILD CARR APA XEL AMH AGNC SYF PSX DHI ARCC BANR JPM HAFC FIX EME ONTO UI TTMI RY SHOP ENB CNQ AKTX F TT TSLA PANW GOOGL META UPS'.split()
+B={r[1]:r for r in L}
+for t in W:
+    if t in B:T('|'.join(B[t]),{k:d[B[t][0]].get(k) for k in('src','imp','ebe','cls','debt','nodebt') if d[B[t][0]].get(k) is not None})
+for i,n in enumerate(['rev','ebitda','mc','x']):T(n,K.Counter(r[19][i] for r in L).most_common())
+big=[r for r in L if r[13] and float(r[13])>1e4]
+for i,n in enumerate(['rev','ebitda']):T('BIG',n,[(r[1],r[19][i]) for r in big if r[19][i] in 'NT'][:60])
+T('noMC big rev',[(r[1],r[19][2]) for r in sorted([r for r in L if not r[13] and r[9] and r[7]=='USD' and r[19][2]!='A'],key=lambda r:-float(r[9]))][:50])
+T('YTD only',[ (r[1],r[0]) for r in L if r[13] and float(r[13])>3e3 and r[19][1]=='N'][:40])
+T('shell',[r[2] for r in L if r[20]][::25],[r[2] for r in L if r[20] and r[4]!='6770'][:30]);T('6770 not shell',[(r[2],r[9]) for r in L if r[4]=='6770' and not r[20]][:12])
+T('neg margins odd',[(r[1],r[9],r[10]) for r in L if r[10] and r[9] and float(r[10])>.95*float(r[9]) and float(r[9])>50][:25])
+T('imp',sum('imp' in v for v in d.values()),'src',K.Counter(v.get('src') for v in d.values()))
+for f in ['list','index',str(798354%60),str(1403161%60),str(1067983%60)]:
+    t=open(f'/tmp/pub/{f}.js').read()
+    for i in range(0,len(t),6000):print('F',f,base64.b64encode(t[i:i+6000].encode()).decode())
