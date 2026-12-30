@@ -137,6 +137,8 @@ def work(X,fin,foreign,price):
         if op['e']==da['e']:q=(op['v']+da['v'],op['e'],rev and rev['e']==op['e'] and rev['v'])
         elif op['fy'][1]==da['fy'][1] and not old(op['fy'][1]):q=(op['fy'][0]+da['fy'][0],op['fy'][1],rev and rev['fy'][1]==op['fy'][1] and rev['fy'][0])
         if q and rev and rev['v'] and abs(q[0])>30*rev['v']:q=None
+        # more EBITDA than revenue means investment gains or a tagging slip, not operations
+        if q and q[2] and q[0]>=q[2]:o['gain']=1;q=None
         if q and (not eb or q[1]>eb[1]):eb=(*q,src);s_op=S
     if eb:
         o['ebitda'],o['ebe'],o['src']=R(eb[0]),eb[1],eb[3]
@@ -200,13 +202,13 @@ def work(X,fin,foreign,price):
 def value(o,mc,price,sh,fin,cur,ok=False):
     pr,pd,hop=price;fl=o.get('_f');rev=o.get('rev') or 0
     if hop and hop>=sh[1]:o['split']=1;return o
-    if rev>1e8 and cur=='USD' and mc>150*rev:o['odd']=1;return o
+    if rev>1e8 and cur=='USD' and mc>150*rev:o['odd']=1;o['dbg']=[mc,fl,rev,sh,pr,'150'];return o
     if fl:
         r=mc/fl[0];age=(TODAY-D(fl[1])).days
         good=age>1100 or (.05<=r<=40 if age>500 else .3<=r<=15)
         # founders can hold nearly everything, and some floats are typed in thousands or millions
         if not good and ok and (15<r<=40 or (rev>0 and mc<40*rev and any(.3<=r/k<=15 for k in(1e3,1e6)))):good=True
-        if not good:o['odd']=1;return o
+        if not good:o['odd']=1;o['dbg']=[mc,fl,rev,sh,pr,ok];return o
     o.update(mc=R(mc),pr=pr,pd=pd,sh=sh[0],sd=sh[1])
     if fin or cur!='USD' or 'bal' not in o or o.get('cash') is None:return o
     mi,pref,i=o['_v'];debt=o.get('debt')
@@ -218,21 +220,22 @@ def value(o,mc,price,sh,fin,cur,ok=False):
         if ev/o['ebitda']<150:o['x']=round(ev/o['ebitda'],1)
         else:o['hi']=1
     return o
-def cover(url):
+def cover(url,own=0):
     """share counts by class from a report's cover page: [(ticker or '', shares)]"""
     h=get(url,tries=2).decode('utf8','replace');rows=[[re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',x)).replace('&#160;',' ').strip() for x in re.findall(r'<t[dh][^>]*>(.*?)</t[dh]>',r,re.S)] for r in re.findall(r'<tr[^>]*>(.*?)</tr>',h,re.S)]
-    N=[];tk='';shell=False
+    N=[];tk='';who=0
     for r in rows:
         if not r:continue
         k=r[0].lower();v=[x for x in r[1:] if x]
-        if '[member]' in k or (len(v)==0 and 'line items' not in k):tk=''
+        if '[member]' in k or (len(v)==0 and 'line items' not in k):tk='';who=0
         if k.startswith('trading symbol') and v:tk=v[0].upper()
-        if k.startswith('entity shell company') and v:shell=v[0].lower()=='true'
-        if k.startswith('entity common stock, shares outstanding'):
+        if k.startswith('entity central index key') and v and v[0].isdigit():who=int(v[0])
+        # joint reports also list the subsidiaries' own shares; skip those
+        if k.startswith('entity common stock, shares outstanding') and who in(0,own):
             for x in v:
                 m=re.fullmatch(r'[\d,]+',x)
                 if m:N.append([tk,int(x.replace(',',''))])
-    return N,shell
+    return N
 def init(p):
     global ZF;ZF=zipfile.ZipFile(p)
 def pack(t):
@@ -299,16 +302,26 @@ def main():
     need=[(k,c,q) for k,c in C.items() if c['o'].get('_ns') and c['p'] for q in [next((x for x in sorted(c['f'],key=lambda x:x[1],reverse=True) if x[0] in('10-Q','10-K')),None)] if q]
     def look(a):
         k,c,q=a;time.sleep(.35)
-        try:return k,c,q,cover(f'{SEC}/Archives/edgar/data/{k}/{q[2]}/R1.htm')
+        try:return k,c,q,cover(f'{SEC}/Archives/edgar/data/{k}/{q[2]}/R1.htm',k)
         except Exception as e:return k,c,q,None
     import concurrent.futures as CF;got=0
     with CF.ThreadPoolExecutor(4) as ex:
         for k,c,q,r in ex.map(look,need):
-            if not r or not r[0]:continue
+            if not r:continue
             mc=0;top=0
-            for t,n in r[0]:
-                x=price(t.replace('.','-')) if t else None;mc+=n*(x or c['p'])[0];top+=n
-            c['o']['cls']=len(r[0]);value(c['o'],mc,c['p'],(top,q[1]),c['fin'],c['o'].get('cur','USD'));got+=c['o'].get('mc') is not None
+            for t,n in r:
+                x=price(t.replace('.','-').replace(' ','-')) if t else c['p']
+                # one Berkshire A share converts into 1,500 B shares
+                if t in('BRK.A','BRK-A','BRKA'):x=(1500*c['p'][0],)
+                if not x:mc=0;break
+                mc+=n*x[0];top+=n
+            if not mc:continue
+            c['o']['cls']=len(r);value(c['o'],mc,c['p'],(top,q[1]),c['fin'],c['o'].get('cur','USD'));got+=c['o'].get('mc') is not None
+    for k,c,q in need:
+        if c['o'].get('mc') is None and (c['o'].get('rev') or 0)>1e9:
+            try:
+                h=get(f'{SEC}/Archives/edgar/data/{k}/{q[2]}/R1.htm',tries=2).decode('utf8','replace');print('RAW',c['t'][0],cover(f'{SEC}/Archives/edgar/data/{k}/{q[2]}/R1.htm',k),[re.sub(r'\s+',' ',re.sub('<[^>]+>',' ',x))[:170] for x in re.findall(r'<tr[^>]*>(.*?)</tr>',h,re.S) if re.search('Shares Outstanding|Trading|Member|Central Index',x)][:9])
+            except Exception as e:print('RAW',c['t'][0],e)
     print('COVERS',len(need),'filled',got)
     # a shell exists to buy another company and has no business of its own yet
     for c in C.values():
@@ -317,11 +330,11 @@ def main():
         bio=c['sic'] in('2833','2834','2835','2836','8731')
         w=['']*4
         if o.get('rev') is None:w[0]=why((c['shell'],'S'),(none and c['for'],'F'),(none,'N'),(bio,'D'),(c['for'],'F'),(True,'T'))
-        if o.get('ebitda') is None:w[1]=why((c['shell'],'S'),(c['fin'],'B'),(none and not c['for'],'N'),(c['for'],'F'),(True,'T'))
+        if o.get('ebitda') is None:w[1]=why((c['shell'],'S'),(c['fin'],'B'),(none and not c['for'],'N'),(o.get('gain'),'G'),(c['for'],'F'),(True,'T'))
         if o.get('mc') is None:w[2]=why((c['for']=='20-F','A'),(o.get('split'),'J'),(o.get('odd'),'O'),(not c['p'],'P'),(True,'C'))
         if o.get('x') is None:w[3]=why((c['shell'],'S'),(c['fin'],'B'),(o.get('ebitda') is not None and o['ebitda']<=0,'L'),(o.get('hi'),'H'),(o.get('ebitda') is None,w[1]),(o.get('mc') is None,w[2]),((o.get('ev') or 1)<=0,'K'),(True,'E'))
         c['w']=''.join(x or '-' for x in w)
-        for k in('_v','_f','_ns'):o.pop(k,None)
+        for k in('_v','_f','_ns','gain','hi'):o.pop(k,None)
     cl=lambda x:'' if x is None else re.sub(r'[|\n\r\t]+',' ',str(x)).strip()
     num=lambda x:'' if x is None else '%g'%(float('%.4g'%(x/1e6)))
     N=os.environ.get('PUB_SHARDS');SH=int(N or 60);B=[[] for _ in range(SH)];rows=[];S={}

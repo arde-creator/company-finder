@@ -17,3 +17,6 @@ T('imp',sum('imp' in v for v in d.values()),'src',K.Counter(v.get('src') for v i
 for f in ['list','index',str(798354%60),str(1403161%60),str(1067983%60)]:
     t=open(f'/tmp/pub/{f}.js').read()
     for i in range(0,len(t),6000):print('F',f,base64.b64encode(t[i:i+6000].encode()).decode())
+for r in sorted([r for r in L if r[19][2]=='O'],key=lambda r:-float(r[9] or 0))[:40]:T('ODD',r[1],d[r[0]].get('dbg'))
+for r in L:
+    if d[r[0]].get('cls',0)>1 and r[13] and float(r[13])>2e4:T('CLS',r[1],r[13],d[r[0]]['cls'],d[r[0]]['sh'],d[r[0]]['pr'])
