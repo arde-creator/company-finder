@@ -18,18 +18,18 @@
   "TX",
   "WA"
  ],
- "osha": "2026-12-31",
+ "osha": "2027-01-01",
  "wage": "2026-12-28",
- "nosha": 40523,
+ "nosha": 40533,
  "nwage": 16298,
- "nreg": 179539,
- "nlic": 18556,
+ "nreg": 179540,
+ "nlic": 21110,
  "places": "2026-12-16",
  "epa": "2026-12-20",
  "web": 350219,
- "built": "2027-01-01",
+ "built": "2027-01-02",
  "filings": "2026-12-24",
  "loans": "2026-09-30",
  "total": 639738,
- "sig": "F_SCH_H_2025_Latest.zip|Mon, 28 Dec 2026 21:08:31 GMT\nF_5500_SF_2025_Latest.zip|Mon, 28 Dec 2026 21:00:04 GMT\nF_5500_2025_Latest.zip|Mon, 28 Dec 2026 20:53:47 GMT\nF_SCH_H_2024_Latest.zip|Mon, 28 Dec 2026 21:08:27 GMT\nF_5500_SF_2024_Latest.zip|Mon, 28 Dec 2026 20:59:34 GMT\nF_5500_2024_Latest.zip|Mon, 28 Dec 2026 20:53:41 GMT\nFOIA_7a_FY2020_Present_asof_260930.csv|FOIA_7a_FY2020_Present_asof_260930.csv\nFOIA_504_FY2010_Present_asof_260930.csv|FOIA_504_FY2010_Present_asof_260930.csv\nFOIA_7a_FY2010_FY2019_asof_260930.csv|FOIA_7a_FY2010_FY2019_asof_260930.csv\necho_exporter.zip|Sun, 20 Dec 2026 17:39:07 GMT\npublic_150k_plus_240930.csv|Fri, 26 Jun 2026 21:39:45 GMT\n2026-12-16.0|release/2026-12-16.0\nstates|2027-01-01"
+ "sig": "F_SCH_H_2025_Latest.zip|Mon, 28 Dec 2026 21:08:31 GMT\nF_5500_SF_2025_Latest.zip|Mon, 28 Dec 2026 21:00:04 GMT\nF_5500_2025_Latest.zip|Mon, 28 Dec 2026 20:53:47 GMT\nF_SCH_H_2024_Latest.zip|Mon, 28 Dec 2026 21:08:27 GMT\nF_5500_SF_2024_Latest.zip|Mon, 28 Dec 2026 20:59:34 GMT\nF_5500_2024_Latest.zip|Mon, 28 Dec 2026 20:53:41 GMT\nFOIA_7a_FY2020_Present_asof_260930.csv|FOIA_7a_FY2020_Present_asof_260930.csv\nFOIA_504_FY2010_Present_asof_260930.csv|FOIA_504_FY2010_Present_asof_260930.csv\nFOIA_7a_FY2010_FY2019_asof_260930.csv|FOIA_7a_FY2010_FY2019_asof_260930.csv\necho_exporter.zip|Sun, 20 Dec 2026 17:39:07 GMT\npublic_150k_plus_240930.csv|Fri, 26 Jun 2026 21:39:45 GMT\n2026-12-16.0|release/2026-12-16.0\nstates|2027-01-02"
 }
